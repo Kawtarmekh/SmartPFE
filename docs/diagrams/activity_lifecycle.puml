@@ -1,0 +1,76 @@
+@startuml Cycle_de_Vie_PFE_Activite
+title Cycle de Vie Global d'un Projet de Fin d'Études (SmartPFE v2.2)
+
+start
+
+:Phase 0 : Inscription & Activation des Comptes;
+note right: Validation administrative par le Chef de Département
+
+:Phase 1 : Constitution des Binômes & Affectation;
+if (Binôme constitué par les étudiants ?) then (oui)
+    :Création du groupe étudiant;
+else (non)
+    :Affectation manuelle par le Coordinateur;
+endif
+:Affectation officielle d'un Enseignant Encadrant;
+
+:Phase 2 : Définition & Validation du Sujet;
+repeat
+    :Dépôt de la proposition de sujet;
+    :Analyse de Similarité & Détection Antirégression (NLP);
+    backward:Révision du sujet et levée des réserves;
+repeat while (Score Similarité >= 85% OU Réserves Encadrant ?) is (oui)
+->non (Score < 85% et validé);
+
+:Initialisation du Projet & Dépôt Git;
+:Définition du Backlog Kanban (Tâches & Jalons);
+
+:Phase 3 : Élaboration du Cahier des Charges (Jalon 1);
+:Dépôt du CDCF et Revue par l'Encadrant;
+
+:Phase 4 : Réalisation, Suivi & Assiduité;
+while (Développement et réunions en cours ?) is (oui)
+    :Réunion hebdomadaire d'encadrement;
+    :Émargement et pointage de l'assiduité;
+    :Saisie du journal de bord étudiant;
+    :Dépôt des versions de code (Git / Zip);
+    if (Taux d'absence injustifiée >= 3 ?) then (oui)
+        #pink:Génération d'alerte critique Assiduité;
+    else (non)
+    endif
+endwhile (Jalon 2 validé)
+
+:Phase 5 : Dépôt du Mémoire Final & Diapositives (Jalon 3);
+:Évaluation du Mémoire par l'Encadrant;
+
+:Phase 6 : Examen d'Éligibilité au Quitus de Soutenance;
+if (Mémoire validé (>=10/20) ET Absences < 3 ?) then (oui)
+    #lightgreen:Délivrance officielle du Quitus de Soutenance;
+else (non)
+    #pink:Quitus Bloqué (Compléments ou rattrapage exigés);
+    stop
+endif
+
+:Phase 7 : Planification Automatique Zéro-Conflit;
+:Exécution de l'algorithme d'ordonnancement;
+note right
+  - 0 conflit salle
+  - 0 enseignant doublement mobilisé
+  - Max 4 soutenances/jour
+  - Jury tripartite distinct
+end note
+:Génération et diffusion des Convocations officielles PDF;
+:Visualisation 3D WebGL de la disposition de la salle;
+
+:Phase 8 : Déroulement de la Soutenance;
+:Présentation orale et démonstration technique (45 min);
+:Questions et délibération à huis clos du Jury tripartite;
+:Saisie des notes individuelles (Président, Examinateur, Encadrant);
+:Calcul de la note pondérée finale et attribution de la Mention;
+:Génération instantanée du Procès-Verbal (PV) officiel PDF;
+
+#lightgreen:Clôture du Projet, Archivage et Publication des Résultats;
+
+stop
+
+@enduml

@@ -1,0 +1,206 @@
+from typing import List, Optional
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import (
+    User, UserRole, StudentGroup, GroupMember, GroupAssignment, 
+    AssignmentStatus, Project
+)
+from app.schemas import (
+    GroupCreate, StudentGroupOut, AssignSupervisorRequest, 
+    ReportConflictRequest, GroupMemberOut
+)
+from app.utils.rbac import get_current_user, require_role, verify_student_group_access
+from app.services.audit_service import log_action, create_notification
+
+router = APIRouter(prefix="/groups", tags=["Groupes & Affectations"])
+
+@router.post("", response_model=StudentGroupOut)
+def create_group(
+    payload: GroupCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # Only Admin or designated responsible (can_assign_groups)
+    if current_user.role != UserRole.ADMIN and not current_user.can_assign_groups:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul l'administrateur ou un responsable d'affectation peut constituer des groupes."
+        )
+
+    # R1: Check student uniqueness across active groups
+    for sid in payload.student_ids:
+        existing = db.query(GroupMember).filter(GroupMember.student_id == sid).first()
+        if existing:
+            student = db.query(User).filter(User.id == sid).first()
+            sname = student.full_name if student else f"ID {sid}"
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"L'étudiant {sname} appartient déjà au groupe #{existing.group_id}. R1 : un étudiant = un seul groupe actif."
+            )
+
+    group = StudentGroup(
+        name=payload.name,
+        filiere=payload.filiere,
+        academic_year=payload.academic_year,
+        created_by_id=current_user.id,
+        created_at=datetime.utcnow()
+    )
+    db.add(group)
+    db.flush()
+
+    for sid in payload.student_ids:
+        gm = GroupMember(group_id=group.id, student_id=sid, joined_at=datetime.utcnow())
+        db.add(gm)
+        create_notification(db, sid, "info", "Nouveau Groupe", f"Vous avez été ajouté au groupe {group.name}.")
+
+    db.commit()
+    db.refresh(group)
+
+    log_action(db, "CREATE_GROUP", "student_group", group.id, current_user.id, f"Création du groupe {group.name} ({len(payload.student_ids)} étudiants)")
+    return group
+
+
+@router.post("/{group_id}/assign-supervisor", response_model=StudentGroupOut)
+def assign_supervisor(
+    group_id: int,
+    payload: AssignSupervisorRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role != UserRole.ADMIN and not current_user.can_assign_groups:
+        raise HTTPException(status_code=403, detail="Non autorisé.")
+
+    group = db.query(StudentGroup).filter(StudentGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=404, detail="Groupe non trouvé.")
+
+    supervisor = db.query(User).filter(
+        User.id == payload.supervisor_id,
+        User.role == UserRole.SUPERVISOR
+    ).first()
+    if not supervisor:
+        raise HTTPException(status_code=404, detail="Enseignant introuvable ou rôle invalide.")
+
+    # R4: Check supervisor max groups threshold
+    active_assignments_count = db.query(GroupAssignment).filter(
+        GroupAssignment.supervisor_id == supervisor.id,
+        GroupAssignment.status == AssignmentStatus.ACTIVE
+    ).count()
+
+    if active_assignments_count >= supervisor.max_groups:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Le professeur {supervisor.full_name} a atteint sa charge maximale ({active_assignments_count}/{supervisor.max_groups} groupes)."
+        )
+
+    # Deactivate existing active assignment if any
+    prev_assignments = db.query(GroupAssignment).filter(
+        GroupAssignment.group_id == group.id,
+        GroupAssignment.status == AssignmentStatus.ACTIVE
+    ).all()
+    for prev in prev_assignments:
+        prev.status = AssignmentStatus.REASSIGNED
+        create_notification(db, prev.supervisor_id, "warning", "Réaffectation", f"Le groupe {group.name} a été réaffecté à un autre encadrant.")
+
+    new_assign = GroupAssignment(
+        group_id=group.id,
+        supervisor_id=supervisor.id,
+        assigned_by_id=current_user.id,
+        status=AssignmentStatus.ACTIVE,
+        assigned_at=datetime.utcnow()
+    )
+    db.add(new_assign)
+
+    # Notifications
+    create_notification(db, supervisor.id, "info", "Nouveau groupe affecté", f"Le groupe {group.name} ({group.filiere}) vous a été affecté.")
+    for m in group.members:
+        create_notification(db, m.student_id, "info", "Encadrant affecté", f"Votre encadrant de PFE est Pr. {supervisor.full_name}.")
+
+    db.commit()
+    db.refresh(group)
+
+    log_action(db, "ASSIGN_SUPERVISOR", "student_group", group.id, current_user.id, f"Affectation de Pr. {supervisor.full_name} au groupe {group.name}")
+    return group
+
+
+@router.post("/{group_id}/report-conflict")
+def report_supervisor_conflict(
+    group_id: int,
+    payload: ReportConflictRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.SUPERVISOR]))
+):
+    assignment = db.query(GroupAssignment).filter(
+        GroupAssignment.group_id == group_id,
+        GroupAssignment.supervisor_id == current_user.id,
+        GroupAssignment.status == AssignmentStatus.ACTIVE
+    ).first()
+
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Affectation active introuvable pour ce groupe.")
+
+    assignment.status = AssignmentStatus.CONFLICT_REPORTED
+    assignment.conflict_reason = payload.conflict_reason
+    db.commit()
+
+    log_action(db, "REPORT_SUPERVISOR_CONFLICT", "student_group", group_id, current_user.id, f"Pr. {current_user.full_name} signale un conflit: {payload.conflict_reason}")
+    return {"message": "Conflit signalé à l'administration. Une réaffectation sera effectuée."}
+
+
+@router.get("/my-group", response_model=Optional[StudentGroupOut])
+def get_my_group(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role == UserRole.STUDENT:
+        membership = db.query(GroupMember).filter(GroupMember.student_id == current_user.id).first()
+        if not membership:
+            return None
+        return membership.group
+    elif current_user.role == UserRole.SUPERVISOR:
+        # Returns the first active group or None
+        assign = db.query(GroupAssignment).filter(
+            GroupAssignment.supervisor_id == current_user.id,
+            GroupAssignment.status == AssignmentStatus.ACTIVE
+        ).first()
+        return assign.group if assign else None
+    return None
+
+
+@router.get("/my-supervised-groups", response_model=List[StudentGroupOut])
+def get_my_supervised_groups(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.SUPERVISOR]))
+):
+    assignments = db.query(GroupAssignment).filter(
+        GroupAssignment.supervisor_id == current_user.id,
+        GroupAssignment.status == AssignmentStatus.ACTIVE
+    ).all()
+    return [a.group for a in assignments if a.group]
+
+
+@router.get("", response_model=List[StudentGroupOut])
+def list_all_groups(
+    filiere: Optional[str] = None,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role([UserRole.ADMIN]))
+):
+    query = db.query(StudentGroup)
+    if filiere:
+        query = query.filter(StudentGroup.filiere == filiere)
+    return query.all()
+
+
+@router.get("/{group_id}", response_model=StudentGroupOut)
+def get_group_details(
+    group_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    verify_student_group_access(group_id, current_user, db)
+    group = db.query(StudentGroup).filter(StudentGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=404, detail="Groupe non trouvé.")
+    return group

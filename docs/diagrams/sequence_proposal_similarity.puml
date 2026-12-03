@@ -1,0 +1,60 @@
+@startuml Sequence_Proposition_Similarite
+title Soumission de Sujet, Contrôle de Similarité et Validation (R3, R10)
+
+actor "Binôme Étudiant" as Student
+boundary "Interface React" as UI
+control "Router Proposals\nFastAPI" as ProposalRouter
+entity "Moteur Similarité\n(TF-IDF / Jaccard)" as SimilarityEngine
+database "Base de Données" as DB
+actor "Enseignant Encadrant" as Supervisor
+
+== 1. Soumission d'une Proposition de Sujet ==
+Student -> UI: Saisie (Titre, Problématique, Mots-clés, Technologies)
+UI -> ProposalRouter: POST /api/proposals/ [Bearer Token Étudiant]
+ProposalRouter -> DB: SELECT past_projects, existing_proposals FROM projects, subject_proposals
+
+== 2. Analyse Antirégression & Détection de Similarité (R10) ==
+ProposalRouter -> SimilarityEngine: compute_similarity(new_proposal, database_corpus)
+SimilarityEngine -> SimilarityEngine: Prétraitement NLP (Stopwords, Stemming, N-Grams)
+SimilarityEngine -> SimilarityEngine: Calcul Jaccard & Cosine Similarity
+
+alt Similarité Critique (Score >= 85%)
+    SimilarityEngine --> ProposalRouter: Score >= 0.85 (Conflit majeur / Plagiat potentiel)
+    ProposalRouter -> DB: INSERT Alert(severity='HIGH', details=similar_projects)
+    ProposalRouter -> DB: INSERT SubjectProposal(status='REJECTED', score)
+    ProposalRouter --> UI: 400 Bad Request ("Sujet rejeté : similarité excessive >= 85%")
+    UI --> Student: Affichage du rapport de similarité et blocage
+else Similarité Modérée (50% <= Score < 85%)
+    SimilarityEngine --> ProposalRouter: 0.50 <= Score < 0.85 (Avertissement)
+    ProposalRouter -> DB: INSERT Alert(severity='WARNING', target=supervisor_id)
+    ProposalRouter -> DB: INSERT SubjectProposal(status='SUBMITTED', score)
+    ProposalRouter --> UI: 201 Created ("Proposition soumise avec mention de similarité")
+else Sujet Innovant (Score < 50%)
+    SimilarityEngine --> ProposalRouter: Score < 0.50 (Original)
+    ProposalRouter -> DB: INSERT SubjectProposal(status='SUBMITTED', score)
+    ProposalRouter --> UI: 201 Created ("Proposition enregistrée avec succès")
+end
+
+== 3. Évaluation et Décision de l'Encadrant ==
+Supervisor -> UI: Consultation de la fiche de proposition et du score
+UI -> ProposalRouter: GET /api/proposals/{id}
+ProposalRouter --> UI: 200 OK (Données + Score Similarité)
+
+alt Demande de Modifications
+    Supervisor -> UI: Saisie des remarques et statut "DRAFT/UNDER_REVIEW"
+    UI -> ProposalRouter: PUT /api/proposals/{id}/review (status='DRAFT', feedback)
+    ProposalRouter -> DB: UPDATE SubjectProposal
+    ProposalRouter --> UI: 200 OK
+    UI --> Student: Notification des ajustements demandés
+else Approbation Définitive
+    Supervisor -> UI: Clic sur "Valider le Sujet"
+    UI -> ProposalRouter: PUT /api/proposals/{id}/approve
+    ProposalRouter -> DB: UPDATE SubjectProposal SET status='APPROVED'
+    ProposalRouter -> DB: INSERT Project (group_id, supervisor_id, title, status='IN_PROGRESS')
+    ProposalRouter -> DB: INSERT AuditLog(action='PROJECT_INITIALIZED')
+    ProposalRouter --> UI: 200 OK (Projet Officiellement Lancé)
+    UI --> Supervisor: Confirmation de validation
+    UI --> Student: Projet initialisé, accès au Tableau Kanban & Livrables débloqué
+end
+
+@enduml

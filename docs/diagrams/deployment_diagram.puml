@@ -1,0 +1,66 @@
+@startuml Diagramme_Deploiement_SmartPFE
+title Diagramme de Déploiement Physique et d'Architecture Système
+
+skinparam roundcorner 8
+skinparam node {
+    BackgroundColor #F8FAFC
+    BorderColor #1E293B
+}
+
+node "Poste Client (Navigateur Web)" as ClientNode {
+    artifact "Single Page Application (SPA)" as FrontendApp {
+        component "React 18 & TypeScript"
+        component "Tailwind CSS & Lucide Icons"
+        component "Three.js (Scène 3D Amphi WebGL)"
+        component "Axios (Client REST)"
+    }
+}
+
+node "Serveur Web & Passerelle (Reverse Proxy)" as GatewayNode {
+    component "Nginx / Vite Server" as WebServer {
+        portin "Port 5173 / 443" as P_Web
+        portout "Proxy Pass" as P_Out
+    }
+}
+
+node "Serveur d'Application Métier" as AppServerNode {
+    node "Environnement Python 3.12" {
+        component "FastAPI (ASGI / Uvicorn)" as BackendApp {
+            portin "Port 8000" as P_API
+            component "Moteur RBAC & Auth JWT" as ModuleAuth
+            component "Moteur Similarité NLP" as ModuleSimilarity
+            component "Moteur Scheduler Zéro-Conflit" as ModuleScheduler
+            component "Générateur ReportLab PDF" as ModulePDF
+            component "ORM SQLAlchemy 2.0" as ORM
+        }
+    }
+    
+    folder "Système de Fichiers Serveur" as StorageNode {
+        artifact "Uploads Livrables (PDF, ZIP)" as DelivFiles
+        artifact "Procès-Verbaux Générés (PDF)" as PVFiles
+        artifact "Convocations Officielles (PDF)" as ConvocFiles
+    }
+}
+
+node "Serveur de Base de Données Relationnelle" as DBServerNode {
+    database "SmartPFE DB\n(SQLite / PostgreSQL)" as Database {
+        frame "Tables Relationnelles" {
+            [Users & Roles]
+            [StudentGroups & Assignments]
+            [SubjectProposals & Projects]
+            [Deliverables & CodeVersions]
+            [Defenses & JuryMembers]
+            [AuditLogs & Alerts]
+        }
+    }
+}
+
+' ==========================================
+' CONNEXIONS RÉSEAU ET PROTOCOLES
+' ==========================================
+ClientNode -- GatewayNode : "HTTPS / WSS (Port 443 / 5173)"
+WebServer --> P_API : "Proxy HTTP /api/* (Port 8000)"
+BackendApp --> StorageNode : "Lecture / Écriture I/O Fichiers"
+ORM --> Database : "TCP / SQL (Port 5432 / Fichier .db local)"
+
+@enduml

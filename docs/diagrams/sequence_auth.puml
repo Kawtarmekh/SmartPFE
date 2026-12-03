@@ -1,0 +1,72 @@
+@startuml Sequence_Authentification_RBAC
+title Processus d'Inscription, Approbation et Authentification JWT (R1, R2, R12)
+
+actor "Utilisateur\n(Étudiant / Enseignant)" as User
+boundary "Interface React" as UI
+control "Router Auth\nFastAPI" as AuthRouter
+control "Router Admin\nFastAPI" as AdminRouter
+entity "Service Sécurité\n(bcrypt / PyJWT)" as Security
+database "Base de Données\n(SQLite/PostgreSQL)" as DB
+actor "Administrateur\n(Chef Dept / Coord)" as Admin
+
+== 1. Inscription Utilisateur ==
+User -> UI: Saisie des coordonnées (Nom, Email, Rôle, Password)
+UI -> AuthRouter: POST /api/auth/register
+AuthRouter -> Security: hash_password(password)
+Security --> AuthRouter: hashed_password
+AuthRouter -> DB: INSERT User (status='PENDING', is_active=False)
+DB --> AuthRouter: user_id
+AuthRouter -> DB: INSERT AuditLog(action='REGISTER', status='PENDING')
+AuthRouter --> UI: 201 Created (Message: En attente de validation)
+UI --> User: Notification d'attente d'approbation
+
+== 2. Approbation par l'Administrateur ==
+Admin -> UI: Consultation des comptes en attente
+UI -> AdminRouter: GET /api/admin/pending-users [Token Admin]
+AdminRouter -> DB: SELECT * FROM users WHERE status='PENDING'
+DB --> AdminRouter: Liste des comptes en attente
+AdminRouter --> UI: 200 OK
+Admin -> UI: Clic sur "Approuver"
+UI -> AdminRouter: PUT /api/admin/approve-user/{id} [Token Admin]
+AdminRouter -> DB: UPDATE users SET status='APPROVED', is_active=True
+AdminRouter -> DB: INSERT AuditLog(action='USER_APPROVED')
+DB --> AdminRouter: Success
+AdminRouter --> UI: 200 OK (Compte activé)
+
+== 3. Authentification & Génération JWT ==
+User -> UI: Connexion (Email + Mot de passe)
+UI -> AuthRouter: POST /api/auth/login
+AuthRouter -> DB: SELECT * FROM users WHERE email=?
+DB --> AuthRouter: Record User
+AuthRouter -> Security: verify_password(plain, hashed)
+alt Mot de passe invalide
+    Security --> AuthRouter: False
+    AuthRouter --> UI: 401 Unauthorized ("Identifiants incorrects")
+else Compte non approuvé (status != 'APPROVED')
+    AuthRouter --> UI: 403 Forbidden ("Compte en attente d'approbation")
+else Authentification réussie
+    Security --> AuthRouter: True
+    AuthRouter -> Security: create_access_token(sub=user.id, role=user.role)
+    Security --> AuthRouter: JWT Token (exp: 24h)
+    AuthRouter -> DB: INSERT AuditLog(action='LOGIN_SUCCESS')
+    AuthRouter --> UI: 200 OK {access_token, token_type: "bearer", user}
+    UI -> UI: Stockage LocalStorage + Init AuthContext
+    UI --> User: Redirection vers le Dashboard correspondant (Étudiant/Enseignant/Admin)
+end
+
+== 4. Requête Protégée avec RBAC (R1) ==
+User -> UI: Accès à une ressource protégée
+UI -> AuthRouter: GET /api/projects/my-project [Authorization: Bearer <Token>]
+AuthRouter -> Security: decode_token(jwt_token)
+alt Token expiré ou altéré
+    Security --> AuthRouter: InvalidToken / Expired
+    AuthRouter --> UI: 401 Unauthorized
+else Token valide
+    Security --> AuthRouter: payload (sub, role)
+    AuthRouter -> AuthRouter: verify_role_access(required_role, token.role)
+    AuthRouter -> DB: SELECT Query
+    DB --> AuthRouter: Data
+    AuthRouter --> UI: 200 OK JSON Data
+end
+
+@enduml

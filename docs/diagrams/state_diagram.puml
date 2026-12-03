@@ -1,0 +1,64 @@
+@startuml Diagramme_Etats_Transitions_SmartPFE
+title Diagramme d'États-Transitions des Entités Métier Clés
+
+' ==========================================
+' ÉTATS D'UNE PROPOSITION DE SUJET
+' ==========================================
+state "Proposition de Sujet (SubjectProposal)" as ProposalState {
+    [*] --> DRAFT : Brouillon initial
+    DRAFT --> SUBMITTED : Soumission binôme
+    SUBMITTED --> REJECTED : Similarité excessive (>= 85%)
+    SUBMITTED --> UNDER_REVIEW : Analyse par encadrant
+    UNDER_REVIEW --> DRAFT : Demande de modifications
+    UNDER_REVIEW --> REJECTED : Refus motivé
+    UNDER_REVIEW --> APPROVED : Accord pédagogique
+    APPROVED --> MERGED : Conversion en Projet officiel
+    MERGED --> [*]
+    REJECTED --> [*]
+}
+
+--
+
+' ==========================================
+' ÉTATS D'UN PROJET DE FIN D'ÉTUDES
+' ==========================================
+state "Projet PFE (Project)" as ProjectState {
+    [*] --> IN_PROGRESS : Initialisation suite à validation sujet
+    IN_PROGRESS --> IN_PROGRESS : Dépôt jalons & pointage réunions
+    IN_PROGRESS --> QUITUS_GRANTED : Mémoire validé (>=10/20) + Assiduité OK
+    QUITUS_GRANTED --> DEFENSE_SCHEDULED : Affectation salle, jury & horaire
+    DEFENSE_SCHEDULED --> DEFENSE_SCHEDULED : Modification date / salle
+    DEFENSE_SCHEDULED --> COMPLETED : Soutenance délibérée & PV émis
+    COMPLETED --> ARCHIVED : Archivage académique
+    ARCHIVED --> [*]
+}
+
+--
+
+' ==========================================
+' ÉTATS D'UN LIVRABLE
+' ==========================================
+state "Livrable Pédagogique (Deliverable)" as DeliverableState {
+    [*] --> DRAFT_DELIV : Préparation
+    DRAFT_DELIV --> SUBMITTED_DELIV : Upload document (PDF/ZIP)
+    SUBMITTED_DELIV --> APPROVED_DELIV : Validation encadrant (Note >= 10/20)
+    SUBMITTED_DELIV --> REJECTED_DELIV : Refus encadrant (Note < 10/20)
+    REJECTED_DELIV --> SUBMITTED_DELIV : Nouvelle version incrémentée (v2, v3)
+    APPROVED_DELIV --> [*]
+}
+
+--
+
+' ==========================================
+' ÉTATS D'UNE SESSION DE SOUTENANCE
+' ==========================================
+state "Session de Soutenance (DefenseSession)" as DefenseSessionState {
+    [*] --> SCHEDULED : Ordonnancement automatique zéro-conflit
+    SCHEDULED --> CONFIRMED : Convocations signées et diffusées
+    SCHEDULED --> CANCELLED : Annulation imprévue
+    CONFIRMED --> COMPLETED : Délibérations jury & signature PV
+    CANCELLED --> [*]
+    COMPLETED --> [*]
+}
+
+@enduml
