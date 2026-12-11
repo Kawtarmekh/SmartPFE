@@ -1,3 +1,8 @@
+"""
+Module Soutenances & Planification (préfixe /api/defenses).
+Gère les demandes de salles, le solveur automatique Zéro-Conflit (R7-R11), l'ajustement manuel,
+la délibération du jury (grille 25%/45%/30%) et la génération/téléchargement des PDF (Convocation et PV).
+"""
 import os
 from typing import List, Optional
 from datetime import datetime

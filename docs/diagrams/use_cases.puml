@@ -1,120 +1,89 @@
-@startuml
-skinparam packageStyle rectangle
-skinparam actorStyle awesome
-skinparam shadowing false
-skinparam roundcorner 12
-skinparam ArrowColor #0284c7
-skinparam ActorBorderColor #0369a1
-skinparam UsecaseBorderColor #0284c7
-skinparam UsecaseBackgroundColor #f0f9ff
-
+@startuml UseCases_Global_SmartPFE
+left to right direction
 title Système SmartPFE v2.2 — Diagramme Global des Cas d'Utilisation
+
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam nodesep 14
+skinparam ranksep 50
+skinparam ArrowColor #334155
+skinparam ActorBorderColor #1E293B
+skinparam ActorBackgroundColor #F8FAFC
+skinparam UsecaseBorderColor #334155
+skinparam UsecaseBackgroundColor #FFFFFF
+skinparam PackageBorderColor #475569
+skinparam PackageBackgroundColor #F8FAFC
 
 actor "Visiteur" as Visiteur
 actor "Étudiant" as Etudiant
-actor "Enseignant / Encadrant" as Encadrant
+actor "Encadrant" as Encadrant
 actor "Membre du Jury" as Jury
-actor "Responsable d'Affectation" as Resp
 actor "Administrateur" as Admin
 
 Visiteur <|-- Etudiant
 Visiteur <|-- Encadrant
-Encadrant <|-- Resp
 Encadrant <|-- Jury
 
-rectangle "Plateforme SmartPFE" {
+rectangle "Plateforme SmartPFE v2.2" {
 
-  ' --- AUTHENTIFICATION & COMPTE ---
-  package "Module 1 : Authentification & Sécurité" {
-    usecase "S'inscrire (Étudiant / Enseignant)" as UC_Register
-    usecase "Se connecter (JWT)" as UC_Login
-    usecase "Valider les comptes en attente" as UC_ValidateAccount
-    usecase "Consulter le relevé d'absence & Déposer justificatif (R13)" as UC_Absence
+  package "1. Accueil & Authentification" {
+    usecase "Consulter l'accueil public & démos 3D" as UC1
+    usecase "S'inscrire (Étudiant / Enseignant)" as UC2
+    usecase "Se connecter (JWT) & Profil" as UC3
   }
 
-  ' --- GROUPES & SUJETS ---
-  package "Module 2 : Constitution des Groupes & Sujets" {
-    usecase "Former les groupes d'étudiants (R1)" as UC_CreateGroup
-    usecase "Affecter l'encadrant (R3, R4)" as UC_AssignSupervisor
-    usecase "Signaler une indisponibilité / conflit" as UC_ReportConflict
-    usecase "Proposer un sujet de PFE" as UC_ProposeSubject
-    usecase "Discuter du sujet (Messagerie privée R5)" as UC_DiscussSubject
-    usecase "Valider / Refuser le sujet (R2, R6)" as UC_DecideSubject
-    usecase "Vérifier la similarité anti-doublon (R10)" as UC_CheckSimilarity
+  package "2. Groupes & Propositions de Sujets" {
+    usecase "Constituer groupes (R1) & Affecter encadrants (R4)" as UC4
+    usecase "Proposer, discuter & décider un sujet (R2, R6)" as UC5
+    usecase "Vérifier la similarité anti-doublon (R10)" as UC6
   }
 
-  ' --- SUIVI DU PROJET & LIVRABLES ---
-  package "Module 3 : Réalisation & Quitus" {
-    usecase "Gérer les tâches (Kanban)" as UC_Kanban
-    usecase "Déposer versions de code (GitHub)" as UC_CodeVersion
-    usecase "Soumettre les 3 livrables obligatoires (PDF)" as UC_SubmitDeliverable
-    usecase "Évaluer les livrables avec annotations" as UC_ReviewDeliverable
-    usecase "Rédiger le journal de bord hebdomadaire" as UC_Journal
-    usecase "Accorder le Quitus de soutenance (R7)" as UC_GrantQuitus
+  package "3. Réalisation, Suivi & Quitus" {
+    usecase "Piloter projet (Kanban, Code Git, 3 Jalons, Chat)" as UC7
+    usecase "Gérer l'assiduité & justificatifs (R13)" as UC8
+    usecase "Accorder / Révoquer le Quitus (R7)" as UC9
   }
 
-  ' --- SOUTENANCES & 3D ---
-  package "Module 4 : Planification & Soutenances" {
-    usecase "Formuler une demande de salle" as UC_RequestRoom
-    usecase "Lancer le moteur Zéro Conflit (R8, R9, R11)" as UC_AutoSchedule
-    usecase "Visiter l'amphithéâtre en 3D (WebGL Three.js)" as UC_Room3D
-    usecase "Télécharger la convocation officielle (PDF)" as UC_ConvocationPDF
-    usecase "Saisir la délibération du jury (Grille tripartite)" as UC_GradeDefense
-    usecase "Générer & Télécharger le PV Officiel (PDF)" as UC_GeneratePV
+  package "4. Soutenances, 3D & PV" {
+    usecase "Gérer salles & Planifier sans conflit (R8, R9, R11)" as UC10
+    usecase "Visiter l'amphithéâtre 3D (conditionné)" as UC11
+    usecase "Délibérer (25/45/30) & Générer PV / Convocation PDF" as UC12
   }
 
-  ' --- GOUVERNANCE & AUDIT ---
-  package "Module 5 : Administration & Traçabilité" {
-    usecase "Configurer les salles et équipements" as UC_ConfigRooms
-    usecase "Consulter les alertes et le journal d'audit (R12)" as UC_AuditLog
-    usecase "Visualiser les statistiques & Taux de réussite" as UC_Stats
+  package "5. Administration & Audit" {
+    usecase "Valider comptes, Arbitrer alertes & Audit (R12)" as UC13
   }
 }
 
-' Relations Visiteur
-Visiteur --> UC_Register
-Visiteur --> UC_Login
+' Structuration verticale propre des paquets
+UC1 -[hidden]-> UC4
+UC4 -[hidden]-> UC7
+UC7 -[hidden]-> UC10
+UC10 -[hidden]-> UC13
 
-' Relations Étudiant
-Etudiant --> UC_ProposeSubject
-Etudiant --> UC_DiscussSubject
-Etudiant --> UC_Kanban
-Etudiant --> UC_CodeVersion
-Etudiant --> UC_SubmitDeliverable
-Etudiant --> UC_Journal
-Etudiant --> UC_Room3D
-Etudiant --> UC_ConvocationPDF
-Etudiant --> UC_Absence
+Visiteur --> UC1
+Visiteur --> UC2
+Visiteur --> UC3
 
-' Relations Encadrant
-Encadrant --> UC_ProposeSubject
-Encadrant --> UC_DiscussSubject
-Encadrant --> UC_DecideSubject
-Encadrant --> UC_ReviewDeliverable
-Encadrant --> UC_GrantQuitus
-Encadrant --> UC_RequestRoom
-Encadrant --> UC_ReportConflict
+Etudiant --> UC5
+Etudiant --> UC7
+Etudiant --> UC8
+Etudiant --> UC11
 
-' Relations Jury
-Jury --> UC_GradeDefense
-Jury --> UC_GeneratePV
+Encadrant --> UC5
+Encadrant --> UC7
+Encadrant --> UC8
+Encadrant --> UC9
+Encadrant --> UC10
 
-' Relations Responsable d'affectation
-Resp --> UC_CreateGroup
-Resp --> UC_AssignSupervisor
+Jury --> UC12
 
-' Relations Admin
-Admin --> UC_ValidateAccount
-Admin --> UC_CreateGroup
-Admin --> UC_AssignSupervisor
-Admin --> UC_AutoSchedule
-Admin --> UC_ConfigRooms
-Admin --> UC_AuditLog
-Admin --> UC_Stats
+Admin --> UC4
+Admin --> UC10
+Admin --> UC13
 
-' Inclusions et Extensions
-UC_DecideSubject ..> UC_CheckSimilarity : <<include>>
-UC_AutoSchedule ..> UC_GrantQuitus : <<pre-requis R7>>
-UC_GradeDefense ..> UC_GeneratePV : <<include>>
+UC5 ..> UC6 : <<include>>
+UC10 ..> UC9 : <<prérequis R7>>
 
 @enduml

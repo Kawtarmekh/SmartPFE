@@ -1,3 +1,7 @@
+"""
+Utilitaires cryptographiques d'authentification.
+Assure le hachage/vérification des mots de passe via Bcrypt et la création/décodage des tokens JWT HS256.
+"""
 import bcrypt
 from datetime import datetime, timedelta
 from typing import Optional, Any

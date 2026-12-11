@@ -1,0 +1,240 @@
+@startuml Diagramme_ERD_SmartPFE
+title Système SmartPFE v2.2 — Modèle Entité-Association (ERD — 19 Tables SQLite)
+
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam class {
+    BackgroundColor #FFFFFF
+    HeaderBackgroundColor #F1F5F9
+    BorderColor #1E293B
+    ArrowColor #334155
+}
+
+entity "users" as users {
+  * id : INT <<PK>>
+  --
+  * email : VARCHAR(255) <<UK>>
+  * hashed_password : VARCHAR(255)
+  * full_name : VARCHAR(255)
+  * role : ENUM(student, supervisor, admin)
+  * account_status : ENUM(pending, active, disabled)
+  cne : VARCHAR(50)
+  filiere : VARCHAR(100)
+  department : VARCHAR(100)
+  max_groups : INT = 5
+  max_defenses_per_day : INT = 6
+  can_assign_groups : BOOLEAN
+}
+
+entity "student_groups" as groups {
+  * id : INT <<PK>>
+  --
+  * name : VARCHAR(100)
+  * filiere : VARCHAR(100)
+  academic_year : VARCHAR(20)
+  created_by_id : INT <<FK>>
+}
+
+entity "group_members" as members {
+  * id : INT <<PK>>
+  --
+  * group_id : INT <<FK>>
+  * student_id : INT <<FK, UK R1>>
+  supervisor_grade : FLOAT
+  supervisor_feedback : TEXT
+  graded_at : DATETIME
+}
+
+entity "group_assignments" as assigns {
+  * id : INT <<PK>>
+  --
+  * group_id : INT <<FK>>
+  * supervisor_id : INT <<FK>>
+  * assigned_by_id : INT <<FK>>
+  * status : ENUM(active, reassigned, conflict_reported)
+  conflict_reason : TEXT
+}
+
+entity "subject_proposals" as proposals {
+  * id : INT <<PK>>
+  --
+  * group_id : INT <<FK>>
+  * proposed_by_id : INT <<FK>>
+  * title : VARCHAR(255)
+  * status : ENUM(proposed, in_discussion, approved, rejected)
+  rejection_reason : TEXT
+  similarity_flag : BOOLEAN
+  similar_to_id : INT <<FK>>
+  difference_note : TEXT
+}
+
+entity "projects" as projects {
+  * id : INT <<PK>>
+  --
+  * group_id : INT <<FK, UK>>
+  * title : VARCHAR(255)
+  * status : ENUM(active, completed, archived)
+  * quitus_granted : BOOLEAN
+  quitus_granted_by_id : INT <<FK>>
+  quitus_granted_at : DATETIME
+}
+
+entity "tasks" as tasks {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK>>
+  * title : VARCHAR(255)
+  * status : ENUM(todo, in_progress, done)
+  is_approved : BOOLEAN
+  created_by_id : INT <<FK>>
+}
+
+entity "deliverables" as deliverables {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK>>
+  * milestone : ENUM(cadrage, intermediaire, final)
+  * version_number : INT
+  * file_path : VARCHAR(500)
+  * review_status : ENUM(pending, approved, rejected, revision_needed)
+  review_reason : TEXT
+  score : FLOAT
+  uploaded_by_id : INT <<FK>>
+}
+
+entity "code_versions" as code_versions {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK>>
+  * version_number : VARCHAR(50)
+  repo_url : VARCHAR(500)
+  uploaded_by_id : INT <<FK>>
+}
+
+entity "journal_entries" as journal {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK>>
+  * student_id : INT <<FK>>
+  * week_number : INT
+  * text : TEXT
+}
+
+entity "messages" as messages {
+  * id : INT <<PK>>
+  --
+  project_id : INT <<FK>>
+  group_id : INT <<FK>>
+  * sender_id : INT <<FK>>
+  related_version_id : INT <<FK>>
+  * text : TEXT
+}
+
+entity "rooms" as rooms {
+  * id : INT <<PK>>
+  --
+  * name : VARCHAR(100) <<UK>>
+  * capacity : INT
+  has_projector : BOOLEAN
+  has_videoconf : BOOLEAN
+  has_sound_system : BOOLEAN
+  is_active : BOOLEAN
+}
+
+entity "room_requests" as room_requests {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK>>
+  * requested_by_id : INT <<FK>>
+  preferred_room_id : INT <<FK>>
+  * date : VARCHAR(20)
+  * start_time : VARCHAR(10)
+  * status : ENUM(pending, approved, rejected)
+}
+
+entity "defense_sessions" as defenses {
+  * id : INT <<PK>>
+  --
+  * project_id : INT <<FK, UK>>
+  * room_id : INT <<FK>>
+  * date : VARCHAR(20)
+  * start_time : VARCHAR(10)
+  * end_time : VARCHAR(10)
+  * status : ENUM(scheduled, completed, cancelled, postponed)
+  final_grade : FLOAT
+  mention : VARCHAR(50)
+  pv_path : VARCHAR(500)
+}
+
+entity "jury_members" as jury {
+  * id : INT <<PK>>
+  --
+  * defense_id : INT <<FK>>
+  * professor_id : INT <<FK>>
+  * role : ENUM(president, rapporteur, supervisor)
+}
+
+entity "attendances" as attendances {
+  * id : INT <<PK>>
+  --
+  * student_id : INT <<FK>>
+  * course_name : VARCHAR(255)
+  * session_date : DATETIME
+  * status : ENUM(absent, justified, present)
+  justification_status : VARCHAR(50)
+}
+
+entity "notifications" as notifications {
+  * id : INT <<PK>>
+  --
+  * user_id : INT <<FK>>
+  * title : VARCHAR(255)
+  * is_read : BOOLEAN
+}
+
+entity "alerts" as alerts {
+  * id : INT <<PK>>
+  --
+  * type : ENUM(same_subject, jury_overload, time_conflict, double_booking)
+  project_id : INT <<FK>>
+  professor_id : INT <<FK>>
+  * status : VARCHAR(50)
+}
+
+entity "audit_log" as audit_log {
+  * id : INT <<PK>>
+  --
+  user_id : INT <<FK>>
+  * action : VARCHAR(100)
+  * target_type : VARCHAR(50)
+  target_id : INT
+  * timestamp : DATETIME
+}
+
+users ||--o| members : "est membre (R1)"
+groups ||--|{ members : "contient"
+groups ||--o{ assigns : "affecté à"
+users ||--o{ assigns : "encadre (R4)"
+groups ||--o{ proposals : "propose"
+groups ||--o| projects : "devient"
+
+projects ||--o{ tasks
+projects ||--o{ deliverables
+projects ||--o{ code_versions
+projects ||--o{ journal
+projects ||--o{ messages
+projects ||--o{ room_requests
+
+projects ||--o| defenses : "soutenu (R7)"
+rooms ||--o{ defenses : "héberge (R8)"
+defenses ||--|{ jury : "3 membres (R11)"
+users ||--o{ jury : "siège"
+
+users ||--o{ attendances
+users ||--o{ notifications
+users ||--o{ alerts
+users ||--o{ audit_log
+
+@enduml

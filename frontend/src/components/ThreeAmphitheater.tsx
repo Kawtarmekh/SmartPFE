@@ -1,3 +1,8 @@
+/**
+ * Scène WebGL 3D interactive de l'amphithéâtre de soutenance (Three.js + OrbitControls).
+ * Affiche dynamiquement le nom de la salle, le titre du projet, les étudiants et l'horaire
+ * sur l'écran géant de la salle, avec caméras préréglées et contrôle de l'éclairage.
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';

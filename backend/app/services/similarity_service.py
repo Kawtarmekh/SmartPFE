@@ -1,3 +1,8 @@
+"""
+Moteur d'analyse lexicale et sémantique des sujets (règle anti-doublon R10).
+Normalise les textes (accents, casse, mots vides), calcule un score combiné titre (60%) + Jaccard (40%)
+et déclenche une alerte (>= 50%) ou un blocage (>= 85%) si le sujet existe déjà.
+"""
 import re
 import unicodedata
 from difflib import SequenceMatcher

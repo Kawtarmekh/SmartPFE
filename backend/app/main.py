@@ -1,3 +1,8 @@
+"""
+Point d'entrée principal de l'API FastAPI SmartPFE.
+Initialise les tables SQLite/SQLAlchemy, configure CORS pour le frontend React (:3000),
+monte le dossier des fichiers uploadés (/static/uploads) et enregistre les 10 routeurs métier.
+"""
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

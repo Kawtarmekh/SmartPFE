@@ -1,3 +1,8 @@
+"""
+Module Utilisateurs (préfixe /api/users).
+Permet à l'administrateur de valider ou désactiver les inscriptions en attente,
+et de lister les encadrants disponibles ou les étudiants sans groupe.
+"""
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session

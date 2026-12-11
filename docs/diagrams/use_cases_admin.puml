@@ -1,0 +1,59 @@
+@startuml UseCases_Administrateur
+left to right direction
+title SmartPFE v2.2 — Cas d'Utilisation : Espace Administrateur & Gouvernance
+
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam nodesep 12
+skinparam ranksep 40
+skinparam ArrowColor #334155
+skinparam ActorBorderColor #1E293B
+skinparam ActorBackgroundColor #F8FAFC
+skinparam UsecaseBorderColor #334155
+skinparam UsecaseBackgroundColor #FFFFFF
+skinparam PackageBorderColor #475569
+skinparam PackageBackgroundColor #F8FAFC
+
+actor "Administrateur" as Admin
+
+rectangle "Administration & Pilotage SmartPFE" {
+  package "Comptes & Groupes" {
+    usecase "Valider / Désactiver comptes en attente" as UC1
+    usecase "Constituer les groupes d'étudiants (R1)" as UC2
+    usecase "Affecter les encadrants (plafond R4 = 5)" as UC3
+    usecase "Réaffecter après conflit encadrant (R3)" as UC4
+  }
+
+  package "Salles & Planification Zéro-Conflit" {
+    usecase "Gérer le référentiel des salles & équipements" as UC5
+    usecase "Approuver / Refuser demandes de salles" as UC6
+    usecase "Lancer le solveur automatique Zéro-Conflit" as UC7
+    usecase "Ajuster manuellement ou reporter (motif R12)" as UC8
+    usecase "Vérifier Quitus (R7), R8, quota R9 & jury R11" as UC9
+  }
+
+  package "Supervision, Alertes & Audit" {
+    usecase "Consulter KPIs et statistiques globales" as UC10
+    usecase "Arbitrer les alertes (similarité R10, surcharge R9)" as UC11
+    usecase "Consulter le registre immuable Audit Trail (R12)" as UC12
+  }
+}
+
+Admin --> UC1
+Admin --> UC2
+Admin --> UC3
+Admin --> UC4
+Admin --> UC5
+Admin --> UC6
+Admin --> UC7
+Admin --> UC8
+Admin --> UC10
+Admin --> UC11
+Admin --> UC12
+
+UC7 ..> UC9 : <<include>>
+UC8 ..> UC9 : <<include>>
+
+@enduml

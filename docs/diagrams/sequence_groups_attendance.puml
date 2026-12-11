@@ -1,0 +1,61 @@
+@startuml Sequence_Groupes_Assiduite
+title Constitution des Groupes (R1, R3, R4) & Suivi Confidentiel d'Assiduité (R13)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam sequenceArrowColor #1D4ED8
+
+actor "Admin" as Admin
+boundary "Interface React\n(GroupAssignment / Attendances)" as UI
+control "Router Groups\n(groups.py)" as GroupRouter
+control "Router Attendances\n(attendances.py)" as AttRouter
+database "Base SQLite" as DB
+actor "Encadrant" as Supervisor
+actor "Étudiant" as Student
+
+== 1. Création Groupe (R1) & Affectation Encadrant (R4) ==
+Admin -> UI: Sélection étudiants + nom groupe + filière
+UI -> GroupRouter: POST /api/groups
+GroupRouter -> DB: Vérification R1 (étudiant non déjà membre d'un groupe actif)
+GroupRouter -> DB: INSERT StudentGroup + GroupMember(student_id UNIQUE)
+GroupRouter --> UI: 200 OK
+
+Admin -> UI: Choix encadrant pour le groupe
+UI -> GroupRouter: POST /api/groups/{id}/assign-supervisor
+GroupRouter -> DB: COUNT groupes actifs de l'encadrant
+alt Charge >= max_groups (R4 = 5)
+    GroupRouter --> UI: 400 Bad Request ("Plafond R4 dépassé")
+else Disponible
+    GroupRouter -> DB: INSERT GroupAssignment(status='active')
+    GroupRouter -> DB: INSERT Notifications (encadrant + étudiants) + AuditLog
+    GroupRouter --> UI: 200 OK
+end
+
+== 2. Signalement Conflit (R3) ==
+Supervisor -> UI: Signalement conflit d'encadrement
+UI -> GroupRouter: POST /api/groups/{id}/report-conflict
+GroupRouter -> DB: UPDATE GroupAssignment SET status='conflict_reported', conflict_reason=?
+GroupRouter -> DB: INSERT Notification Admin + AuditLog
+GroupRouter --> UI: 200 OK
+
+== 3. Pointage & Justificatifs d'Absence (R13) ==
+Supervisor -> UI: Pointage présence / absence (SupervisorAttendancesPage)
+UI -> AttRouter: POST /api/attendances/mark
+AttRouter -> DB: INSERT Attendance(status='absent'/'present')
+AttRouter -> DB: COUNT absences non justifiées de l'étudiant
+opt Absences >= 3
+    AttRouter -> DB: INSERT Alert/Notification seuil critique
+end
+AttRouter --> UI: 200 OK
+
+Student -> UI: Envoi certificat médical (StudentAttendancesPage)
+UI -> AttRouter: POST /api/attendances/{id}/justification [PDF/JPG <= 5 Mo]
+AttRouter -> DB: UPDATE Attendance SET justification_file=?, justification_status='pending'
+AttRouter --> UI: 200 OK (Confidentiel R13)
+
+Supervisor -> UI: Validation ou refus justificatif
+UI -> AttRouter: PUT /api/attendances/{id}/review-justification
+AttRouter -> DB: UPDATE Attendance SET status='justified', justification_status='approved'
+AttRouter --> UI: 200 OK
+
+@enduml

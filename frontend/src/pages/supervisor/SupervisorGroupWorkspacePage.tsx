@@ -1,3 +1,8 @@
+/**
+ * Espace consolidé d'un groupe côté encadrant (4 onglets).
+ * Regroupe : messagerie liée aux versions de code GitHub, avancement Kanban & journal,
+ * revue des livrables + octroi du Quitus (R7), et notation continue + assiduité (R13).
+ */
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { projectsApi, attendancesApi } from '../../services/api';

@@ -1,60 +1,60 @@
 @startuml Sequence_Proposition_Similarite
-title Soumission de Sujet, Contrôle de Similarité et Validation (R3, R10)
+title Propositions de Sujets, Détection de Similarité R10 et Validation R6
 
-actor "Binôme Étudiant" as Student
-boundary "Interface React" as UI
-control "Router Proposals\nFastAPI" as ProposalRouter
-entity "Moteur Similarité\n(TF-IDF / Jaccard)" as SimilarityEngine
-database "Base de Données" as DB
-actor "Enseignant Encadrant" as Supervisor
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam sequenceArrowColor #1D4ED8
+
+actor "Étudiant / Encadrant" as Proposer
+boundary "Interface React\n(SubjectProposalsPage / MyGroupPage)" as UI
+control "Router Proposals\n(proposals.py)" as ProposalRouter
+entity "Moteur NLP R10\n(similarity_service.py)" as SimEngine
+database "Base SQLite\n(subject_proposals, projects, alerts)" as DB
+actor "Encadrant" as Supervisor
 
 == 1. Soumission d'une Proposition de Sujet ==
-Student -> UI: Saisie (Titre, Problématique, Mots-clés, Technologies)
-UI -> ProposalRouter: POST /api/proposals/ [Bearer Token Étudiant]
-ProposalRouter -> DB: SELECT past_projects, existing_proposals FROM projects, subject_proposals
+Proposer -> UI: Saisie Titre, Description, Mots-clés, Technologies (+ difference_note optionnelle)
+UI -> ProposalRouter: POST /api/proposals [Bearer Token]
+ProposalRouter -> DB: SELECT propositions et projets existants
 
-== 2. Analyse Antirégression & Détection de Similarité (R10) ==
-ProposalRouter -> SimilarityEngine: compute_similarity(new_proposal, database_corpus)
-SimilarityEngine -> SimilarityEngine: Prétraitement NLP (Stopwords, Stemming, N-Grams)
-SimilarityEngine -> SimilarityEngine: Calcul Jaccard & Cosine Similarity
+== 2. Analyse de Similarité Anti-Doublon (R10) ==
+ProposalRouter -> SimEngine: check_proposal_similarity(title, desc, group_id, db)
+SimEngine -> SimEngine: normalize_text() + extract_keywords() + compute_similarity()
 
-alt Similarité Critique (Score >= 85%)
-    SimilarityEngine --> ProposalRouter: Score >= 0.85 (Conflit majeur / Plagiat potentiel)
-    ProposalRouter -> DB: INSERT Alert(severity='HIGH', details=similar_projects)
-    ProposalRouter -> DB: INSERT SubjectProposal(status='REJECTED', score)
-    ProposalRouter --> UI: 400 Bad Request ("Sujet rejeté : similarité excessive >= 85%")
-    UI --> Student: Affichage du rapport de similarité et blocage
-else Similarité Modérée (50% <= Score < 85%)
-    SimilarityEngine --> ProposalRouter: 0.50 <= Score < 0.85 (Avertissement)
-    ProposalRouter -> DB: INSERT Alert(severity='WARNING', target=supervisor_id)
-    ProposalRouter -> DB: INSERT SubjectProposal(status='SUBMITTED', score)
-    ProposalRouter --> UI: 201 Created ("Proposition soumise avec mention de similarité")
-else Sujet Innovant (Score < 50%)
-    SimilarityEngine --> ProposalRouter: Score < 0.50 (Original)
-    ProposalRouter -> DB: INSERT SubjectProposal(status='SUBMITTED', score)
-    ProposalRouter --> UI: 201 Created ("Proposition enregistrée avec succès")
+alt Similarité Critique (score >= 0.85)
+    SimEngine --> ProposalRouter: severity="block" (score >= 85%)
+    ProposalRouter -> DB: INSERT Alert(type=SAME_SUBJECT)
+    ProposalRouter --> UI: 400 Bad Request ("Sujet trop similaire - blocage R10")
+    UI --> Proposer: Affichage de l'alerte de blocage
+else Similarité Modérée (0.50 <= score < 0.85) sans difference_note
+    SimEngine --> ProposalRouter: severity="warning" (50% à 84%)
+    ProposalRouter -> DB: INSERT Alert(type=SAME_SUBJECT)
+    ProposalRouter -> DB: INSERT SubjectProposal(similarity_flag=True, status='proposed')
+    ProposalRouter --> UI: 200 OK (Alerte R10 générée + justification demandée)
+else Sujet Original (score < 0.50) ou difference_note fournie
+    SimEngine --> ProposalRouter: severity="ok"
+    ProposalRouter -> DB: INSERT SubjectProposal(status='proposed')
+    ProposalRouter --> UI: 200 OK (Proposition enregistrée)
 end
 
-== 3. Évaluation et Décision de l'Encadrant ==
-Supervisor -> UI: Consultation de la fiche de proposition et du score
-UI -> ProposalRouter: GET /api/proposals/{id}
-ProposalRouter --> UI: 200 OK (Données + Score Similarité)
+== 3. Discussion & Décision de l'Encadrant (R2, R6) ==
+Supervisor -> UI: Passage éventuel en discussion privée
+UI -> ProposalRouter: PUT /api/proposals/{id}/status (status='in_discussion')
+ProposalRouter -> DB: UPDATE SubjectProposal SET status='in_discussion'
 
-alt Demande de Modifications
-    Supervisor -> UI: Saisie des remarques et statut "DRAFT/UNDER_REVIEW"
-    UI -> ProposalRouter: PUT /api/proposals/{id}/review (status='DRAFT', feedback)
-    ProposalRouter -> DB: UPDATE SubjectProposal
-    ProposalRouter --> UI: 200 OK
-    UI --> Student: Notification des ajustements demandés
-else Approbation Définitive
-    Supervisor -> UI: Clic sur "Valider le Sujet"
-    UI -> ProposalRouter: PUT /api/proposals/{id}/approve
-    ProposalRouter -> DB: UPDATE SubjectProposal SET status='APPROVED'
-    ProposalRouter -> DB: INSERT Project (group_id, supervisor_id, title, status='IN_PROGRESS')
-    ProposalRouter -> DB: INSERT AuditLog(action='PROJECT_INITIALIZED')
-    ProposalRouter --> UI: 200 OK (Projet Officiellement Lancé)
-    UI --> Supervisor: Confirmation de validation
-    UI --> Student: Projet initialisé, accès au Tableau Kanban & Livrables débloqué
+alt Refus par l'Encadrant (R6)
+    Supervisor -> UI: Clic sur "Refuser" + saisie rejection_reason obligatoire
+    UI -> ProposalRouter: POST /api/proposals/{id}/decision (decision='rejected', rejection_reason)
+    ProposalRouter -> DB: UPDATE SubjectProposal SET status='rejected', rejection_reason=?
+    ProposalRouter -> DB: INSERT Notification + AuditLog
+    ProposalRouter --> UI: 200 OK (Refus enregistré)
+else Approbation par l'Encadrant
+    Supervisor -> UI: Clic sur "Valider le sujet"
+    UI -> ProposalRouter: POST /api/proposals/{id}/decision (decision='approved')
+    ProposalRouter -> DB: UPDATE SubjectProposal SET status='approved'
+    ProposalRouter -> DB: INSERT Project(group_id, title, status='active', quitus_granted=False)
+    ProposalRouter -> DB: INSERT Notification + AuditLog
+    ProposalRouter --> UI: 200 OK (Projet PFE initialisé)
 end
 
 @enduml

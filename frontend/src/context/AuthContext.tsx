@@ -1,3 +1,8 @@
+/**
+ * Contexte React d'authentification globale.
+ * Conserve l'utilisateur connecté et le token JWT dans localStorage, vérifie la session
+ * au chargement (/api/auth/me) et expose login(), logout() et refreshUser().
+ */
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, AuthResponse } from '../types';
 import { authApi } from '../services/api';

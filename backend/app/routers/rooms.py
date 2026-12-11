@@ -1,3 +1,7 @@
+"""
+Module Référentiel des Salles (préfixe /api/rooms).
+Permet de consulter les amphis/salles actifs et à l'administrateur d'en ajouter avec leurs équipements.
+"""
 from typing import List
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status

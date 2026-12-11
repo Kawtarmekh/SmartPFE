@@ -1,3 +1,8 @@
+"""
+Module d'administration générale (préfixe /api/admin).
+Regroupe les indicateurs globaux du tableau de bord administrateur,
+la consultation/résolution des alertes système (R8, R10) et le journal d'audit (R12).
+"""
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -17,6 +22,7 @@ def get_admin_metrics(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role([UserRole.ADMIN]))
 ):
+    """Calcule et retourne les statistiques globales (KPIs, répartition par filière, mentions et taux de réussite) pour le tableau de bord administrateur."""
     total_students = db.query(User).filter(User.role == UserRole.STUDENT).count()
     total_supervisors = db.query(User).filter(User.role == UserRole.SUPERVISOR).count()
     pending_accounts = db.query(User).filter(User.account_status == AccountStatus.PENDING).count()
@@ -68,6 +74,7 @@ def list_alerts(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role([UserRole.ADMIN]))
 ):
+    """Liste toutes les alertes générées par la plateforme (similarité R10, surcharge jury R9, conflits)."""
     return db.query(Alert).order_by(Alert.created_at.desc()).all()
 
 @router.put("/alerts/{alert_id}/resolve")
@@ -76,6 +83,7 @@ def resolve_alert(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role([UserRole.ADMIN]))
 ):
+    """Permet à l'administrateur d'arbitrer et de clôturer une alerte système en enregistrant sa décision."""
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if not alert:
         raise HTTPException(status_code=404, detail="Alerte non trouvée.")
@@ -90,4 +98,5 @@ def get_audit_logs(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role([UserRole.ADMIN]))
 ):
+    """Retourne les dernières entrées du registre immuable d'audit (R12) pour la traçabilité des actions critiques."""
     return db.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(limit).all()

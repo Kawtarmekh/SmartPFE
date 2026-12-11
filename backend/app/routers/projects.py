@@ -1,3 +1,9 @@
+"""
+Module Projets PFE (préfixe /api/projects).
+Centralise le suivi collaboratif complet : consultation du projet, octroi/révocation du Quitus (R7),
+tableau Kanban des tâches, dépôt et revue des 3 livrables PDF (R6), versions de code GitHub,
+messagerie interne, journal de bord hebdomadaire, et espace consolidé + notation continue de l'encadrant.
+"""
 import os
 import shutil
 from typing import List, Optional
@@ -30,6 +36,7 @@ def get_my_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Retourne le projet actif associé au groupe de l'étudiant connecté (ou None s'il n'en a pas encore)."""
     if current_user.role == UserRole.STUDENT:
         membership = db.query(GroupMember).filter(GroupMember.student_id == current_user.id).first()
         if not membership:
@@ -43,6 +50,7 @@ def get_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Récupère les informations détaillées d'un projet après vérification des droits d'accès (isolation RBAC R5)."""
     project = verify_project_access(project_id, current_user, db)
     return project
 
@@ -84,12 +92,14 @@ def update_quitus(
     return project
 
 # --- KANBAN TASKS ---
+# Gestion des tâches Kanban (À faire / En cours / Terminé) : les tâches proposées par un étudiant attendent l'approbation de l'encadrant.
 @router.get("/{project_id}/tasks", response_model=List[TaskOut])
 def get_tasks(
     project_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Liste toutes les tâches Kanban associées à un projet donné."""
     verify_project_access(project_id, current_user, db)
     return db.query(Task).filter(Task.project_id == project_id).all()
 
@@ -100,6 +110,7 @@ def create_task(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Crée une nouvelle tâche Kanban (auto-approuvée si créée par l'encadrant, sinon notifiée pour validation)."""
     project = verify_project_access(project_id, current_user, db)
     is_student = (current_user.role == UserRole.STUDENT)
 
@@ -134,6 +145,7 @@ def update_task(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Met à jour le statut Kanban (TODO/IN_PROGRESS/DONE), les détails ou l'approbation d'une tâche existante."""
     verify_project_access(project_id, current_user, db)
     task = db.query(Task).filter(Task.id == task_id, Task.project_id == project_id).first()
     if not task:
@@ -155,12 +167,14 @@ def update_task(
     return task
 
 # --- DELIVERABLES ---
+# Dépôt des 3 jalons obligatoires (Cadrage, Intermédiaire, Final) en PDF <= 20 Mo et revue motivée (R6) par l'encadrant.
 @router.get("/{project_id}/deliverables", response_model=List[DeliverableOut])
 def get_deliverables(
     project_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Récupère l'historique versionné des livrables déposés pour ce projet."""
     verify_project_access(project_id, current_user, db)
     return db.query(Deliverable).filter(Deliverable.project_id == project_id).order_by(Deliverable.milestone, Deliverable.version_number.desc()).all()
 
@@ -172,6 +186,7 @@ def upload_deliverable(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Enregistre un nouveau livrable PDF (vérifie l'extension .pdf, la limite 20 Mo, incrémente la version et notifie l'encadrant)."""
     project = verify_project_access(project_id, current_user, db)
 
     # Check file type (PDF required by specification)
@@ -229,6 +244,7 @@ def review_deliverable(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role([UserRole.SUPERVISOR, UserRole.ADMIN]))
 ):
+    """Évalue un livrable (Validé, À modifier ou Refusé) avec motif obligatoire en cas de refus (règle R6) et notification du groupe."""
     project = verify_project_access(project_id, current_user, db)
     deliverable = db.query(Deliverable).filter(
         Deliverable.id == deliverable_id,
@@ -262,12 +278,14 @@ def review_deliverable(
     return deliverable
 
 # --- CODE VERSIONS ---
+# Suivi des livraisons techniques (tag de version, URL du dépôt GitHub et description).
 @router.get("/{project_id}/code-versions", response_model=List[CodeVersionOut])
 def get_code_versions(
     project_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Retourne les versions de code enregistrées sur le projet par ordre chronologique inverse."""
     verify_project_access(project_id, current_user, db)
     return db.query(CodeVersion).filter(CodeVersion.project_id == project_id).order_by(CodeVersion.created_at.desc()).all()
 
@@ -278,6 +296,7 @@ def add_code_version(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Publie une nouvelle version du code source (numéro de version, lien GitHub et notes)."""
     verify_project_access(project_id, current_user, db)
     code_v = CodeVersion(
         project_id=project_id,
@@ -293,12 +312,14 @@ def add_code_version(
     return code_v
 
 # --- MESSAGES ---
+# Messagerie privée d'encadrement pouvant être liée à une tâche ou à une version de code précise.
 @router.get("/{project_id}/messages", response_model=List[MessageOut])
 def get_messages(
     project_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Récupère l'historique des messages échangés entre le groupe et son encadrant sur ce projet."""
     verify_project_access(project_id, current_user, db)
     return db.query(Message).filter(Message.project_id == project_id).order_by(Message.created_at.asc()).all()
 
@@ -309,6 +330,7 @@ def post_message(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Envoie un nouveau message dans le fil de discussion du projet (optionnellement lié à une version de code ou tâche)."""
     project = verify_project_access(project_id, current_user, db)
     msg = Message(
         project_id=project_id,
@@ -324,12 +346,14 @@ def post_message(
     return msg
 
 # --- JOURNAL ENTRIES ---
+# Journal de bord hebdomadaire rédigé par les étudiants pour tracer l'avancement semaine par semaine.
 @router.get("/{project_id}/journal", response_model=List[JournalEntryOut])
 def get_journal(
     project_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    """Liste toutes les entrées du journal hebdomadaire du projet par numéro de semaine."""
     verify_project_access(project_id, current_user, db)
     return db.query(JournalEntry).filter(JournalEntry.project_id == project_id).order_by(JournalEntry.week_number.asc()).all()
 
@@ -340,6 +364,7 @@ def add_journal_entry(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role([UserRole.STUDENT]))
 ):
+    """Ajoute un nouveau compte-rendu hebdomadaire dans le journal de bord (réservé aux étudiants du groupe)."""
     verify_project_access(project_id, current_user, db)
     entry = JournalEntry(
         project_id=project_id,

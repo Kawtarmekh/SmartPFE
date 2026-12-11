@@ -1,3 +1,8 @@
+/**
+ * Page administrateur de planification des soutenances.
+ * Permet de lancer le solveur automatique Zéro-Conflit (R7-R11), d'ajuster manuellement
+ * une séance et de télécharger les convocations / PV officiels en PDF.
+ */
 import React, { useState, useEffect } from 'react';
 import { defensesApi, roomsApi, usersApi } from '../../services/api';
 import { DefenseSession, Room, User } from '../../types';

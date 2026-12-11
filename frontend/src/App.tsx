@@ -1,3 +1,8 @@
+/**
+ * Routeur principal de l'application React SmartPFE.
+ * Définit la mise en page globale (Navbar + Sidebar) et protège chaque route
+ * selon le rôle connecté (public, étudiant, encadrant, administrateur) via ProtectedRoute.
+ */
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';

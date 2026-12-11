@@ -1,3 +1,7 @@
+/**
+ * Composant réutilisable de tableau Kanban à 3 colonnes (À Faire / En Cours / Terminé).
+ * Permet d'ajouter des tâches et de faire évoluer leur statut en temps réel.
+ */
 import React, { useState } from 'react';
 import { Task, TaskStatus } from '../types';
 import { CheckCircle2, Clock, Plus, AlertCircle, Calendar, User as UserIcon } from 'lucide-react';

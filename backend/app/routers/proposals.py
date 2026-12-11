@@ -1,3 +1,8 @@
+"""
+Module Propositions de Sujets (préfixe /api/groups/{group_id}/proposals).
+Permet aux étudiants et encadrants de proposer un sujet de PFE avec détection automatique
+de similarité (R10), discussion privée (R2), refus motivé (R6) et création automatique du Project.
+"""
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status

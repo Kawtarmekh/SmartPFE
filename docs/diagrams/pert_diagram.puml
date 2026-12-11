@@ -1,0 +1,50 @@
+@startuml Diagramme_PERT_SmartPFE
+left to right direction
+title SmartPFE v2.2 — Réseau PERT (Ordonnancement des 12 Semaines : S1 à S12)
+
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam nodesep 20
+skinparam ranksep 35
+skinparam rectangle {
+    BackgroundColor #FFFFFF
+    BorderColor #1E293B
+    FontColor #0F172A
+}
+skinparam ArrowColor #1E293B
+
+rectangle "<b>DÉBUT</b>\nS0" as START
+
+rectangle "<b>A : Besoins & SRS</b>\nDurée : 2 sem.\nDébut tôt : S1 | Fin : S2\n<i>(Chemin critique)</i>" as A #F1F5F9
+rectangle "<b>B : Conception UML/ERD</b>\nDurée : 2 sem.\nDébut tôt : S3 | Fin : S4\n<i>(Chemin critique)</i>" as B #F1F5F9
+rectangle "<b>C : Maquettes & Spikes</b>\nDurée : 1 sem.\nDébut tôt : S3 | Fin : S4\n<i>(Marge : 1 sem.)</i>" as C
+
+rectangle "<b>D : Sprint 0 (Socle & CI)</b>\nDurée : 2 sem.\nDébut tôt : S5 | Fin : S6\n<i>(Chemin critique)</i>" as D #F1F5F9
+rectangle "<b>E : Sprint 1 (Auth & Groupes)</b>\nDurée : 2 sem.\nDébut tôt : S7 | Fin : S8\n<i>(Chemin critique)</i>" as E #F1F5F9
+rectangle "<b>F : Sprint 2 (Sujets & Suivi)</b>\nDurée : 2 sem.\nDébut tôt : S9 | Fin : S10\n<i>(Chemin critique)</i>" as F #F1F5F9
+rectangle "<b>G : Sprint 3 (Solveur, PV & 3D)</b>\nDurée : 1 sem.\nDébut tôt : S11 | Fin : S11\n<i>(Chemin critique)</i>" as G #F1F5F9
+
+rectangle "<b>H : Tests & Recette</b>\nDurée : 1 sem.\nDébut tôt : S11 | Fin : S12\n<i>(Marge : 0,5 sem.)</i>" as H
+rectangle "<b>I : Déploiement & Manuels</b>\nDurée : 1 sem.\nDébut tôt : S12 | Fin : S12\n<i>(Chemin critique)</i>" as I #F1F5F9
+rectangle "<b>J : Maintenance & Soutenance</b>\nDurée : Fin S12\nLivraison v2.2" as J #F1F5F9
+
+START --> A : 0
+A ==> B : critique
+A --> C : parallèle
+B ==> D : critique
+C --> D : convergence
+D ==> E : critique
+E ==> F : critique
+F ==> G : critique
+G --> H : parallèle
+G ==> I : critique
+H --> I
+I ==> J : critique
+
+note bottom of J
+  <b>Chemin Critique (12 semaines) :</b>
+  A (2s) -> B (2s) -> D (2s) -> E (2s) -> F (2s) -> G (1s) -> I/J (1s) = <b>12 semaines</b>
+  Tâches parallèles à marge libre : C (Maquettes/Spikes en S3-S4) et H (Tests/Recette continus en S11-S12).
+end note
+
+@enduml

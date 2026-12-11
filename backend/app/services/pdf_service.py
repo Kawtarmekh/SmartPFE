@@ -1,3 +1,7 @@
+"""
+Service de génération de documents officiels PDF avec ReportLab.
+Produit les convocations officielles de soutenance et les Procès-Verbaux (PV) avec notes et mention.
+"""
 import os
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors

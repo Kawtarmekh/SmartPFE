@@ -1,3 +1,8 @@
+"""
+Module Assiduité & Justificatifs (préfixe /api/attendances).
+Assure la confidentialité stricte des absences (R13), le dépôt de certificats médicaux <= 5 Mo
+par les étudiants, et le pointage + alerte (>= 3 absences) côté encadrant.
+"""
 import os
 import shutil
 from typing import List, Optional

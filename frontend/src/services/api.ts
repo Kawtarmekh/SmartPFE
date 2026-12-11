@@ -1,3 +1,8 @@
+/**
+ * Client HTTP centralisé (Axios) reliant le Frontend React au Backend FastAPI (:8000/api).
+ * Injecte automatiquement le token JWT dans chaque requête et regroupe les appels
+ * par domaine métier (authApi, usersApi, groupsApi, proposalsApi, projectsApi, defensesApi, adminApi...).
+ */
 import axios from 'axios';
 import {
   User, AuthResponse, StudentGroup, SubjectProposal, Project,

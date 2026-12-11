@@ -1,3 +1,8 @@
+/**
+ * Grille d'évaluation finale des étudiants côté encadrant.
+ * Propose des filtres combinés (Nom/CNE, Filière, Code Projet, Titre), affiche le bilan
+ * des absences et livrables, et permet d'enregistrer la note finale sur 20.
+ */
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { projectsApi } from '../../services/api';

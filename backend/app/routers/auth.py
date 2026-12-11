@@ -1,3 +1,8 @@
+"""
+Module d'authentification et d'inscription (préfixe /api/auth).
+Gère la création des comptes étudiants et enseignants (en attente de validation admin),
+la connexion par mot de passe chiffré (Bcrypt) avec génération de token JWT, et le profil /me.
+"""
 from datetime import datetime, timedelta
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status

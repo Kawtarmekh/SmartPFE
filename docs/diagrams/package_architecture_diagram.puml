@@ -1,0 +1,63 @@
+@startuml Diagramme_Composants_Architecture_SmartPFE
+title Système SmartPFE v2.2 — Diagramme de Paquetages et Composants
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam componentStyle rectangle
+skinparam package {
+    BackgroundColor #F8FAFC
+    BorderColor #0F2342
+}
+
+package "Frontend (React 18 + TypeScript + Vite)" {
+    package "pages/ (Vues par Rôle)" {
+        [public/\nLandingPage, Login, Register]
+        [student/\nDashboard, MyGroup, MyProject,\nTasks, Deliverables, Room3D]
+        [supervisor/\nGroups, GroupWorkspace, Proposals,\nReview, Evaluation, Grading]
+        [admin/\nDashboard, PendingUsers, Groups,\nRooms, Planner, AlertsAudit]
+    }
+    package "components/" {
+        [Navbar, Sidebar, ProtectedRoute,\nNotificationBell, KanbanBoard,\nHero3DVisual, ThreeAmphitheater]
+    }
+    package "context/ & services/" {
+        [AuthContext.tsx\n(Session JWT)]
+        [api.ts\n(Client Axios)]
+    }
+}
+
+package "Backend (Python 3.12 + FastAPI)" {
+    [main.py\n(App FastAPI + CORS + /health)]
+    package "routers/ (10 Modules API)" {
+        [auth.py & users.py]
+        [groups.py & proposals.py]
+        [projects.py & attendances.py]
+        [rooms.py & defenses.py]
+        [admin.py & notifications.py]
+    }
+    package "services/" {
+        [similarity_service.py (R10)]
+        [scheduler_engine.py (R7-R11)]
+        [pdf_service.py (ReportLab)]
+        [audit_service.py (R12)]
+    }
+    package "utils/" {
+        [security.py (Bcrypt + JWT)]
+        [rbac.py (Isolation R1/R5)]
+    }
+    [models.py & schemas.py\n(16 Tables + Pydantic v2)]
+}
+
+database "SQLite / PostgreSQL\n(smartpfe.db)" as DB
+
+[pages/ (Vues par Rôle)] --> [components/]
+[pages/ (Vues par Rôle)] --> [AuthContext.tsx\n(Session JWT)]
+[pages/ (Vues par Rôle)] --> [api.ts\n(Client Axios)]
+[api.ts\n(Client Axios)] --> [main.py\n(App FastAPI + CORS + /health)] : "HTTP REST + Bearer JWT"
+[main.py\n(App FastAPI + CORS + /health)] --> [routers/ (10 Modules API)]
+[routers/ (10 Modules API)] --> [utils/]
+[routers/ (10 Modules API)] --> [services/]
+[routers/ (10 Modules API)] --> [models.py & schemas.py\n(16 Tables + Pydantic v2)]
+[services/] --> [models.py & schemas.py\n(16 Tables + Pydantic v2)]
+[models.py & schemas.py\n(16 Tables + Pydantic v2)] --> DB : "SQLAlchemy ORM"
+
+@enduml

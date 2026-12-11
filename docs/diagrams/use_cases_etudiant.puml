@@ -1,0 +1,72 @@
+@startuml UseCases_Etudiant_Visiteur
+left to right direction
+title SmartPFE v2.2 — Cas d'Utilisation : Espace Visiteur & Étudiant
+
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam nodesep 12
+skinparam ranksep 40
+skinparam ArrowColor #334155
+skinparam ActorBorderColor #1E293B
+skinparam ActorBackgroundColor #F8FAFC
+skinparam UsecaseBorderColor #334155
+skinparam UsecaseBackgroundColor #FFFFFF
+skinparam PackageBorderColor #475569
+skinparam PackageBackgroundColor #F8FAFC
+
+actor "Visiteur" as Visiteur
+actor "Étudiant" as Etudiant
+Visiteur <|-- Etudiant
+
+rectangle "Espace Public & Étudiant" {
+  package "Accueil & Compte" {
+    usecase "Consulter la page publique & 3D" as UC1
+    usecase "S'inscrire (Filière / 'Autre' + RGPD)" as UC2
+    usecase "Se connecter (JWT) & Consulter profil" as UC3
+    usecase "Consulter les notifications (cloche)" as UC4
+  }
+
+  package "Groupe & Sujet" {
+    usecase "Consulter mon groupe (R1) & encadrant" as UC5
+    usecase "Proposer un sujet de PFE" as UC6
+    usecase "Justifier une différence (Similarité R10)" as UC7
+    usecase "Discuter en privé avec l'encadrant (R2)" as UC8
+  }
+
+  package "Suivi PFE & Livrables" {
+    usecase "Gérer les tâches (Tableau Kanban)" as UC9
+    usecase "Publier versions de code (GitHub)" as UC10
+    usecase "Déposer 3 livrables PDF (<= 20 Mo)" as UC11
+    usecase "Rédiger le journal hebdomadaire" as UC12
+    usecase "Consulter absences & déposer justificatif (R13)" as UC13
+  }
+
+  package "Soutenance & 3D" {
+    usecase "Suivre le statut du Quitus (R7)" as UC14
+    usecase "Télécharger la convocation PDF" as UC15
+    usecase "Visiter l'amphithéâtre 3D (conditionné au jour J)" as UC16
+  }
+}
+
+Visiteur --> UC1
+Visiteur --> UC2
+Visiteur --> UC3
+
+Etudiant --> UC4
+Etudiant --> UC5
+Etudiant --> UC6
+Etudiant --> UC8
+Etudiant --> UC9
+Etudiant --> UC10
+Etudiant --> UC11
+Etudiant --> UC12
+Etudiant --> UC13
+Etudiant --> UC14
+Etudiant --> UC15
+Etudiant --> UC16
+
+UC6 ..> UC7 : <<extend>>
+
+@enduml

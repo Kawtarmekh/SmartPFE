@@ -1,70 +1,54 @@
 @startuml Sequence_Planification_Soutenance_PV
-title Planification Zéro-Conflit, Délibération et Génération du PV (R8, R9, R11, R12)
+title Demandes de Salles, Solveur Zéro-Conflit, Délibération 25/45/30 et PV PDF (R7-R12)
 
-actor "Administrateur / Encadrant" as Planner
-boundary "Interface React" as UI
-control "Router Defenses\nFastAPI" as DefenseRouter
-entity "Moteur Scheduler\nZéro-Conflit" as SchedulerEngine
-entity "Générateur PDF\n(ReportLab)" as PDFEngine
-database "Base de Données" as DB
-actor "Membres du Jury\n(Président, Examinateur, Encadrant)" as Jury
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam sequenceArrowColor #1D4ED8
 
-== 1. Déclenchement de la Planification Automatique ==
-Planner -> UI: Sélection de la plage de soutenance et clic sur "Générer Planning"
-UI -> DefenseRouter: POST /api/defenses/auto-schedule [Token Admin]
+actor "Admin / Planificateur" as Admin
+boundary "Interface React\n(SchedulePlannerPage / DefenseGradingPage)" as UI
+control "Router Defenses\n(defenses.py)" as DefenseRouter
+entity "ZeroConflictScheduler\n(scheduler_engine.py)" as Scheduler
+entity "PDF ReportLab\n(pdf_service.py)" as PDFEngine
+database "Base SQLite\n(defense_sessions, jury_members, rooms)" as DB
+actor "Jury & Étudiant" as Jury
 
-DefenseRouter -> DB: SELECT * FROM projects WHERE quitus_granted=True AND status='QUITUS_GRANTED'
-DB --> DefenseRouter: Liste des projets éligibles (R7 validé)
+== 1. Planification Automatique Zéro-Conflit ==
+Admin -> UI: Définition plage de dates et quota max_defenses_per_day
+UI -> DefenseRouter: POST /api/defenses/auto-schedule [Bearer Admin]
+DefenseRouter -> Scheduler: ZeroConflictScheduler(db).schedule_all(...)
+Scheduler -> DB: SELECT projets avec quitus_granted=True (Verrou R7)
+Scheduler -> DB: SELECT salles actives + encadrants actifs + séances existantes
+Scheduler -> Scheduler: Vérification R8 (0 double réservation salle / prof)
+Scheduler -> Scheduler: Vérification R9 (plafond journalier par enseignant)
+Scheduler -> Scheduler: Vérification R11 (3 profs distincts : Président, Rapporteur, Encadrant)
+Scheduler -> DB: INSERT DefenseSession + 3 JuryMember
+Scheduler --> DefenseRouter: Résultat planification
+DefenseRouter -> DB: INSERT Notifications + AuditLog(AUTO_SCHEDULE)
+DefenseRouter --> UI: 200 OK (Séances créées sans conflit)
 
-DefenseRouter -> DB: SELECT * FROM rooms WHERE is_active=True
-DefenseRouter -> DB: SELECT * FROM users WHERE role='SUPERVISOR' AND status='APPROVED'
-DefenseRouter -> DB: SELECT * FROM defense_sessions WHERE status != 'CANCELLED'
+== 2. Convocation PDF & Visite 3D ==
+Jury -> UI: Accès à DefenseViewPage.tsx / Room3DPage.tsx
+UI -> DefenseRouter: GET /api/defenses/my-defense
+DefenseRouter --> UI: 200 OK (Soutenance planifiée -> déverrouille Amphi 3D)
+Jury -> UI: Téléchargement convocation officielle
+UI -> DefenseRouter: GET /api/defenses/{id}/convocation-pdf
+DefenseRouter -> PDFEngine: generate_convocation_pdf(defense, filename)
+PDFEngine --> DefenseRouter: Fichier PDF généré
+DefenseRouter --> UI: FileResponse application/pdf
 
-== 2. Exécution du Moteur d'Optimisation Zéro-Conflit ==
-DefenseRouter -> SchedulerEngine: run_scheduler(projects, rooms, teachers, existing_sessions)
+== 3. Délibération du Jury (25% / 45% / 30%) & Génération du PV ==
+Jury -> UI: Saisie notes Présentation (25%), Travail (45%), Rapport (30%)
+UI -> DefenseRouter: POST /api/defenses/{id}/grade [Token Supervisor/Admin]
+DefenseRouter -> DefenseRouter: final_grade = pres*0.25 + work*0.45 + report*0.30
+DefenseRouter -> DefenseRouter: Attribution Mention (Très Bien / Bien / Assez Bien / Passable / Ajourné)
+DefenseRouter -> PDFEngine: generate_pv_pdf(defense, "pv_defense_{id}.pdf")
+PDFEngine --> DefenseRouter: pv_path
+DefenseRouter -> DB: UPDATE DefenseSession SET final_grade, mention, status='completed', pv_generated=True
+DefenseRouter -> DB: INSERT Notifications + AuditLog(GRADE_DEFENSE)
+DefenseRouter --> UI: 200 OK (Note finale, Mention et PV PDF prêts)
 
-SchedulerEngine -> SchedulerEngine: R8 : Vérification unicité salle (aucun chevauchement d'horaires)
-SchedulerEngine -> SchedulerEngine: R8 : Vérification unicité enseignant (aucun enseignant dans 2 jurys simultanés)
-SchedulerEngine -> SchedulerEngine: R9 : Contrôle charge quotidienne (max 4 soutenances / jour / enseignant)
-SchedulerEngine -> SchedulerEngine: R11 : Composition jury tripartite distinct (Président != Examinateur != Encadrant)
-
-SchedulerEngine --> DefenseRouter: Calendrier optimal résolu sans conflit
-DefenseRouter -> DB: INSERT defense_sessions & jury_members (status='SCHEDULED')
-DefenseRouter -> PDFEngine: generate_convocations(sessions)
-PDFEngine --> DefenseRouter: convocation_pdf_paths
-DefenseRouter --> UI: 200 OK (Nombre de soutenances planifiées)
-UI --> Planner: Affichage interactif du planning et visualiseur 3D de la salle
-
-== 3. Déroulement de la Soutenance et Saisie des Notes ==
-Jury -> UI: Accès à la grille d'évaluation de la soutenance
-UI -> DefenseRouter: GET /api/defenses/{id}
-DefenseRouter --> UI: 200 OK (Informations projet & binôme)
-
-loop Pour chaque membre du jury (Président, Examinateur, Encadrant)
-    Jury -> UI: Saisie note individuelle (/20) et appréciation
-    UI -> DefenseRouter: POST /api/defenses/{id}/grade [Token Jury]
-    DefenseRouter -> DB: UPDATE jury_members SET individual_grade=?, feedback=?
-    DefenseRouter --> UI: 200 OK
-end
-
-== 4. Délibération Finale et Clôture Officielle ==
-Planner -> UI: Clic sur "Clôturer la Soutenance & Générer PV"
-UI -> DefenseRouter: POST /api/defenses/{id}/finalize
-
-DefenseRouter -> DB: SELECT * FROM jury_members WHERE defense_session_id=?
-DB --> DefenseRouter: 3 notes individuelles
-
-DefenseRouter -> DefenseRouter: Calcul note pondérée : (Note_Pres * 0.35) + (Note_Exam * 0.35) + (Note_Enc * 0.30)
-DefenseRouter -> DefenseRouter: Attribution Mention officielle (Très Honorable, Honorable, etc.)
-
-DefenseRouter -> PDFEngine: build_official_pv_pdf(session_data, jury_grades, final_grade, mention)
-PDFEngine --> DefenseRouter: pv_pdf_path ("PV_Soutenance_2026_001.pdf")
-
-DefenseRouter -> DB: UPDATE defense_sessions SET final_grade=?, honors_mention=?, status='COMPLETED', pv_pdf_path=?
-DefenseRouter -> DB: UPDATE projects SET status='COMPLETED'
-DefenseRouter -> DB: INSERT AuditLog(action='DEFENSE_COMPLETED_PV_GENERATED')
-DefenseRouter --> UI: 200 OK {final_grade, honors_mention, download_url}
-UI --> Planner: Affichage du PV officiel téléchargeable avec signature et cachet
-UI --> Jury: Notification de clôture des délibérations
+UI -> DefenseRouter: GET /api/defenses/{id}/pv-pdf
+DefenseRouter --> UI: FileResponse PV officiel PDF
 
 @enduml

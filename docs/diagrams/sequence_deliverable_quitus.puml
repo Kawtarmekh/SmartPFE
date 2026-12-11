@@ -1,56 +1,48 @@
 @startuml Sequence_Livrables_Quitus
-title Soumission des Livrables, Évaluation et Délivrance du Quitus (R4, R7)
+title Suivi Collaboratif, Livrables 3 Jalons et Octroi du Quitus (R6, R7)
+
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam sequenceArrowColor #1D4ED8
 
 actor "Binôme Étudiant" as Student
-boundary "Interface React" as UI
-control "Router Projects\nFastAPI" as ProjectRouter
-entity "Système de Fichiers\n(Uploads)" as FileSystem
-database "Base de Données" as DB
-actor "Enseignant Encadrant" as Supervisor
+boundary "Interface React\n(MyProjectPage / DeliverablesPage)" as UI
+control "Router Projects\n(projects.py)" as ProjectRouter
+entity "Stockage Fichiers\n(backend/uploads)" as FileSystem
+database "Base SQLite\n(deliverables, projects, audit_log)" as DB
+actor "Encadrant" as Supervisor
 
-== 1. Dépôt d'un Livrable Jalons (CDCF / Intermédiaire / Final) ==
-Student -> UI: Sélection du livrable, upload fichier PDF/ZIP + saisie version
-UI -> ProjectRouter: POST /api/projects/{id}/deliverables [Multipart Form]
-ProjectRouter -> FileSystem: Enregistrement physique + calcul SHA-256
-FileSystem --> ProjectRouter: file_path, hash
-ProjectRouter -> DB: INSERT Deliverable(project_id, deliverable_type, file_path, version, status='SUBMITTED')
-ProjectRouter -> DB: INSERT AuditLog(action='DELIVERABLE_SUBMITTED')
-ProjectRouter --> UI: 201 Created
+== 1. Dépôt d'un Livrable (Cadrage / Intermédiaire / Final) ==
+Student -> UI: Choix du jalon (cadrage, intermediaire, final) + fichier PDF <= 20 Mo
+UI -> ProjectRouter: POST /api/projects/{id}/deliverables [Multipart]
+ProjectRouter -> ProjectRouter: Contrôle extension .pdf et taille <= 20 Mo
+ProjectRouter -> FileSystem: Sauvegarde fichier versionné (v1, v2...)
+ProjectRouter -> DB: INSERT Deliverable(milestone, version_number, review_status='pending')
+ProjectRouter -> DB: INSERT Notification encadrant + AuditLog
+ProjectRouter --> UI: 200 OK
 UI --> Student: Confirmation de dépôt horodaté
 
-== 2. Évaluation et Notation par l'Encadrant ==
-Supervisor -> UI: Consultation du document déposé
+== 2. Évaluation et Revue par l'Encadrant (R6) ==
+Supervisor -> UI: Ouverture de DeliverablesReviewPage.tsx
 UI -> ProjectRouter: GET /api/projects/{id}/deliverables
-ProjectRouter --> UI: 200 OK (Liste livrables et liens de téléchargement)
-Supervisor -> UI: Saisie de la note (/20), annotations et statut (APPROVED / REJECTED)
-UI -> ProjectRouter: PUT /api/projects/deliverables/{id}/grade [Token Encadrant]
-ProjectRouter -> DB: UPDATE Deliverable SET score=?, feedback=?, status=?
-ProjectRouter --> UI: 200 OK
-UI --> Supervisor: Note enregistrée
-
-== 3. Vérification des Conditions d'Éligibilité au Quitus (R7) ==
-Supervisor -> UI: Tentative d'octroi du Quitus de Soutenance
-UI -> ProjectRouter: POST /api/projects/{id}/quitus
-
-ProjectRouter -> DB: SELECT * FROM deliverables WHERE project_id=? AND deliverable_type='FINAL_THESIS'
-DB --> ProjectRouter: thesis_record (status, score)
-
-ProjectRouter -> DB: SELECT COUNT(*) FROM attendances WHERE project_id=? AND status='ABSENT'
-DB --> ProjectRouter: unexcused_absences_count
-
-alt Mémoire non validé OU Note < 10/20
-    ProjectRouter --> UI: 400 Bad Request ("Quitus refusé : Le mémoire final n'a pas atteint la note minimale de 10/20")
-    UI --> Supervisor: Message d'erreur et blocage du Quitus
-else Absences injustifiées excessives (>= 3)
-    ProjectRouter --> UI: 400 Bad Request ("Quitus refusé : Taux d'absentéisme non conforme (>= 3 absences)")
-    UI --> Supervisor: Message d'alerte assiduité
-else Conditions Remplies (Livrables Validés + Assiduité Conforme)
-    ProjectRouter -> DB: UPDATE Project SET quitus_granted=True, quitus_date=NOW(), status='QUITUS_GRANTED'
-    ProjectRouter -> DB: INSERT Alert(severity='INFO', message='Quitus accordé : Éligible à la soutenance')
-    ProjectRouter -> DB: INSERT AuditLog(action='QUITUS_GRANTED')
-    ProjectRouter --> UI: 200 OK ("Quitus de soutenance accordé avec succès")
-    UI --> Supervisor: Confirmation visuelle avec badge vert "Quitus Accordé"
-    UI --> Student: Notification officielle : votre projet est prêt pour la soutenance
+ProjectRouter --> UI: 200 OK (Liste des jalons & versions)
+Supervisor -> UI: Saisie note (/20), annotations et décision (approved / rejected / revision_needed)
+UI -> ProjectRouter: POST /api/projects/{id}/deliverables/{deliverable_id}/review
+alt Refus ou Révision sans motif (R6)
+    ProjectRouter --> UI: 400 Bad Request ("Motif de refus obligatoire")
+else Décision valide
+    ProjectRouter -> DB: UPDATE Deliverable SET review_status, review_reason, review_notes, score
+    ProjectRouter -> DB: INSERT Notification étudiant + AuditLog
+    ProjectRouter --> UI: 200 OK
 end
+
+== 3. Octroi ou Révocation du Quitus de Soutenance (R7) ==
+Supervisor -> UI: Clic sur "Accorder le Quitus" (ou "Retirer")
+UI -> ProjectRouter: POST /api/projects/{id}/quitus
+ProjectRouter -> DB: UPDATE Project SET quitus_granted=?, quitus_granted_at=NOW(), quitus_granted_by_id=?
+ProjectRouter -> DB: INSERT AuditLog(action='GRANT_QUITUS') + Notification membres groupe
+ProjectRouter --> UI: 200 OK (Project avec quitus_granted mis à jour)
+UI --> Supervisor: Badge "Quitus Accordé" mis à jour
+UI --> Student: Notification officielle : éligible à la planification de soutenance
 
 @enduml

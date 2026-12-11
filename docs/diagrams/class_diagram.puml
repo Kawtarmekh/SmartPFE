@@ -1,43 +1,44 @@
 @startuml Diagramme_de_Classes_SmartPFE
-title Système SmartPFE v2.2 - Diagramme de Classes Métier Détaillé
+title Système SmartPFE v2.2 — Diagramme de Classes Métier (Conforme à models.py)
 
-skinparam classAttributeIconSize true
+skinparam classAttributeIconSize 0
 skinparam shadowing false
 skinparam roundcorner 8
+skinparam linetype ortho
 skinparam class {
     BackgroundColor #F8FAFC
-    ArrowColor #2563EB
-    BorderColor #1E293B
+    ArrowColor #1D4ED8
+    BorderColor #0F2342
+    HeaderBackgroundColor #E8F1FF
 }
 
-' ==========================================
-' ENUMÉRATIONS
-' ==========================================
 enum UserRole {
-  ADMIN
-  SUPERVISOR
   STUDENT
+  SUPERVISOR
+  ADMIN
 }
 
 enum AccountStatus {
   PENDING
-  APPROVED
-  REJECTED
+  ACTIVE
+  DISABLED
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  REASSIGNED
+  CONFLICT_REPORTED
 }
 
 enum ProposalStatus {
-  DRAFT
-  SUBMITTED
-  UNDER_REVIEW
+  PROPOSED
+  IN_DISCUSSION
   APPROVED
   REJECTED
-  MERGED
 }
 
 enum ProjectStatus {
-  IN_PROGRESS
-  QUITUS_GRANTED
-  DEFENSE_SCHEDULED
+  ACTIVE
   COMPLETED
   ARCHIVED
 }
@@ -48,73 +49,86 @@ enum TaskStatus {
   DONE
 }
 
-enum DeliverableType {
-  CDCF
-  INTERMEDIATE_REPORT
-  FINAL_THESIS
-  PRESENTATION_SLIDES
-  SOURCE_CODE_ZIP
+enum MilestoneType {
+  CADRAGE
+  INTERMEDIAIRE
+  FINAL
 }
 
-enum DeliverableStatus {
-  DRAFT
-  SUBMITTED
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVISION_NEEDED
+}
+
+enum RequestStatus {
+  PENDING
   APPROVED
   REJECTED
 }
 
 enum DefenseStatus {
   SCHEDULED
-  CONFIRMED
-  CANCELLED
   COMPLETED
+  CANCELLED
+  POSTPONED
 }
 
 enum JuryRole {
   PRESIDENT
-  EXAMINER
+  RAPPORTEUR
   SUPERVISOR
 }
 
 enum AttendanceStatus {
-  PRESENT
   ABSENT
-  EXCUSED
+  JUSTIFIED
+  PRESENT
 }
 
-' ==========================================
-' CLASSES PRINCIPALES
-' ==========================================
+enum AlertType {
+  SAME_SUBJECT
+  JURY_OVERLOAD
+  TIME_CONFLICT
+  DOUBLE_BOOKING
+}
+
 class User {
   - id: Integer {PK}
-  - email: String
+  - email: String {Unique}
   - hashed_password: String
   - full_name: String
   - role: UserRole
-  - status: AccountStatus
+  - account_status: AccountStatus
+  - email_verified: Boolean
+  - cne: String
+  - filiere: String
+  - level: String
   - department: String
-  - student_id: String
-  - is_active: Boolean
+  - grade: String
+  - max_groups: Integer = 5
+  - max_defenses_per_day: Integer = 6
+  - can_assign_groups: Boolean
   - created_at: DateTime
-  + verify_password(plain: String): Boolean
-  + is_approved(): Boolean
 }
 
 class StudentGroup {
   - id: Integer {PK}
-  - code: String
+  - name: String
+  - filiere: String
   - academic_year: String
-  - department: String
-  - status: String
+  - created_by_id: Integer {FK}
   - created_at: DateTime
-  + get_members_count(): Integer
-  + is_complete(): Boolean
 }
 
 class GroupMember {
   - id: Integer {PK}
   - group_id: Integer {FK}
-  - student_id: Integer {FK}
+  - student_id: Integer {FK, Unique R1}
+  - supervisor_grade: Float
+  - supervisor_feedback: Text
+  - graded_at: DateTime
   - joined_at: DateTime
 }
 
@@ -122,44 +136,40 @@ class GroupAssignment {
   - id: Integer {PK}
   - group_id: Integer {FK}
   - supervisor_id: Integer {FK}
-  - assigned_by_admin_id: Integer {FK}
+  - assigned_by_id: Integer {FK}
+  - status: AssignmentStatus
+  - conflict_reason: Text
   - assigned_at: DateTime
-  - is_active: Boolean
 }
 
 class SubjectProposal {
   - id: Integer {PK}
   - group_id: Integer {FK}
-  - supervisor_id: Integer {FK}
+  - proposed_by_id: Integer {FK}
   - title: String
   - description: Text
   - keywords: String
   - technologies: String
   - status: ProposalStatus
-  - max_similarity_score: Float
-  - similarity_details: JSON
-  - supervisor_feedback: Text
+  - rejection_reason: Text
+  - similarity_flag: Boolean
+  - similar_to_id: Integer {FK}
+  - difference_note: Text
   - created_at: DateTime
-  - updated_at: DateTime
-  + compute_similarity(): Float
-  + can_be_approved(): Boolean
 }
 
 class Project {
   - id: Integer {PK}
   - group_id: Integer {FK, Unique}
-  - supervisor_id: Integer {FK}
   - title: String
   - description: Text
-  - keywords: String
   - technologies: String
-  - git_repository: String
   - status: ProjectStatus
+  - shared_subject_group: String
   - quitus_granted: Boolean
-  - quitus_date: DateTime
-  - created_at: DateTime
-  + grant_quitus(): Boolean
-  + calculate_progress(): Float
+  - quitus_granted_at: DateTime
+  - quitus_granted_by_id: Integer {FK}
+  - start_date: DateTime
 }
 
 class Task {
@@ -167,162 +177,169 @@ class Task {
   - project_id: Integer {FK}
   - title: String
   - description: Text
-  - status: TaskStatus
   - due_date: DateTime
-  - created_at: DateTime
-  + mark_completed(): Void
+  - status: TaskStatus
+  - proposed_by_student: Boolean
+  - is_approved: Boolean
+  - created_by_id: Integer {FK}
 }
 
 class Deliverable {
   - id: Integer {PK}
   - project_id: Integer {FK}
-  - title: String
-  - deliverable_type: DeliverableType
+  - milestone: MilestoneType
+  - version_number: Integer
   - file_path: String
-  - file_hash: String
-  - version: Integer
-  - status: DeliverableStatus
-  - supervisor_score: Float
-  - supervisor_feedback: Text
-  - submitted_at: DateTime
-  - reviewed_at: DateTime
-  + is_passed(): Boolean
+  - file_name: String
+  - file_size: Integer
+  - review_status: ReviewStatus
+  - review_reason: Text
+  - review_notes: Text
+  - score: Float
+  - uploaded_by_id: Integer {FK}
 }
 
 class CodeVersion {
   - id: Integer {PK}
   - project_id: Integer {FK}
-  - commit_hash: String
-  - commit_message: String
-  - branch: String
+  - repo_url: String
   - zip_path: String
-  - committed_at: DateTime
+  - version_number: String
+  - description: Text
+  - uploaded_by_id: Integer {FK}
+  - created_at: DateTime
 }
 
 class JournalEntry {
   - id: Integer {PK}
   - project_id: Integer {FK}
-  - author_id: Integer {FK}
+  - student_id: Integer {FK}
   - week_number: Integer
-  - activities: Text
-  - difficulties: Text
-  - next_steps: Text
+  - text: Text
   - created_at: DateTime
 }
 
 class Message {
   - id: Integer {PK}
   - project_id: Integer {FK}
+  - group_id: Integer {FK}
   - sender_id: Integer {FK}
-  - content: Text
+  - text: Text
+  - related_task_id: Integer {FK}
+  - related_version_id: Integer {FK}
+  - is_read: Boolean
   - created_at: DateTime
 }
 
 class Room {
   - id: Integer {PK}
-  - name: String
+  - name: String {Unique}
   - capacity: Integer
-  - building: String
   - has_projector: Boolean
-  - has_video_conf: Boolean
+  - has_videoconf: Boolean
+  - has_sound_system: Boolean
   - is_active: Boolean
-  + is_available(start: DateTime, end: DateTime): Boolean
+}
+
+class RoomRequest {
+  - id: Integer {PK}
+  - project_id: Integer {FK}
+  - requested_by_id: Integer {FK}
+  - preferred_room_id: Integer {FK}
+  - date: String
+  - start_time: String
+  - duration_minutes: Integer
+  - status: RequestStatus
+  - rejection_reason: Text
 }
 
 class DefenseSession {
   - id: Integer {PK}
   - project_id: Integer {FK, Unique}
   - room_id: Integer {FK}
-  - start_time: DateTime
-  - end_time: DateTime
+  - date: String
+  - start_time: String
+  - end_time: String
   - status: DefenseStatus
-  - pv_number: String
+  - postponement_reason: Text
+  - notes_presentation: Float
+  - notes_work: Float
+  - notes_report: Float
   - final_grade: Float
-  - honors_mention: String
-  - deliberations_notes: Text
-  - pv_pdf_path: String
-  - convocation_pdf_path: String
-  + calculate_final_grade(): Float
-  + compute_mention(): String
-  + generate_official_pv(): String
+  - mention: String
+  - pv_generated: Boolean
+  - pv_path: String
 }
 
 class JuryMember {
   - id: Integer {PK}
-  - defense_session_id: Integer {FK}
-  - teacher_id: Integer {FK}
+  - defense_id: Integer {FK}
+  - professor_id: Integer {FK}
   - role: JuryRole
-  - individual_grade: Float
-  - individual_feedback: Text
-}
-
-class RoomRequest {
-  - id: Integer {PK}
-  - supervisor_id: Integer {FK}
-  - project_id: Integer {FK}
-  - requested_room_id: Integer {FK}
-  - preferred_date: DateTime
-  - status: String
-  - created_at: DateTime
 }
 
 class Attendance {
   - id: Integer {PK}
-  - project_id: Integer {FK}
   - student_id: Integer {FK}
+  - course_name: String
   - session_date: DateTime
   - status: AttendanceStatus
-  - notes: String
+  - justification_file: String
+  - justification_reason: Text
+  - justification_status: String
+}
+
+class Notification {
+  - id: Integer {PK}
+  - user_id: Integer {FK}
+  - type: String
+  - title: String
+  - message: Text
+  - is_read: Boolean
 }
 
 class Alert {
   - id: Integer {PK}
-  - user_id: Integer {FK}
-  - title: String
-  - message: Text
-  - severity: String
-  - is_resolved: Boolean
-  - created_at: DateTime
+  - type: AlertType
+  - project_id: Integer {FK}
+  - professor_id: Integer {FK}
+  - details: Text
+  - status: String
 }
 
 class AuditLog {
   - id: Integer {PK}
   - user_id: Integer {FK}
   - action: String
-  - resource_type: String
-  - resource_id: Integer
-  - details: JSON
-  - ip_address: String
+  - target_type: String
+  - target_id: Integer
+  - details: Text
   - timestamp: DateTime
 }
 
-' ==========================================
-' RELATIONS ET MULTIPLICITÉS
-' ==========================================
-User "1" <-- "0..*" GroupMember : "est étudiant"
+User "1" <-- "0..1" GroupMember : "R1 unicité"
 StudentGroup "1" *-- "1..*" GroupMember : "contient"
-StudentGroup "1" -- "0..1" GroupAssignment : "est encadré par"
-User "1" <-- "0..*" GroupAssignment : "supervise"
+StudentGroup "1" *-- "0..*" GroupAssignment : "affecté via"
+User "1" <-- "0..*" GroupAssignment : "encadre (R4)"
 
 StudentGroup "1" *-- "0..*" SubjectProposal : "soumet"
-User "1" <-- "0..*" SubjectProposal : "évalue"
-
 StudentGroup "1" -- "0..1" Project : "réalise"
-User "1" <-- "0..*" Project : "encadre"
 
-Project "1" *-- "0..*" Task : "comprend"
-Project "1" *-- "0..*" Deliverable : "exige"
-Project "1" *-- "0..*" CodeVersion : "archive"
-Project "1" *-- "0..*" JournalEntry : "documente"
-Project "1" *-- "0..*" Message : "échange"
-Project "1" *-- "0..*" Attendance : "contrôle"
+Project "1" *-- "0..*" Task
+Project "1" *-- "0..*" Deliverable
+Project "1" *-- "0..*" CodeVersion
+Project "1" *-- "0..*" JournalEntry
+Project "1" *-- "0..*" Message
+Project "1" *-- "0..*" RoomRequest
 
-Project "1" -- "0..1" DefenseSession : "aboutit à"
-Room "1" -- "0..*" DefenseSession : "accueille"
-DefenseSession "1" *-- "3" JuryMember : "composée de"
-User "1" <-- "0..*" JuryMember : "participe"
+Project "1" -- "0..1" DefenseSession : "planifié (R7)"
+Room "1" -- "0..*" DefenseSession : "accueille (R8)"
+DefenseSession "1" *-- "3" JuryMember : "jury R11"
+User "1" <-- "0..*" JuryMember : "membre"
 
-User "1" <-- "0..*" Alert : "concerne"
-User "1" <-- "0..*" AuditLog : "opère"
+User "1" *-- "0..*" Attendance : "assiduité R13"
+User "1" *-- "0..*" Notification
+User "1" <-- "0..*" Alert
+User "1" <-- "0..*" AuditLog : "traçabilité R12"
 
 @enduml

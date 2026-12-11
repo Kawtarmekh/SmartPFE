@@ -1,0 +1,68 @@
+@startuml UseCases_Encadrant_Jury
+left to right direction
+title SmartPFE v2.2 — Cas d'Utilisation : Espace Encadrant & Membre du Jury
+
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam nodesep 12
+skinparam ranksep 40
+skinparam ArrowColor #334155
+skinparam ActorBorderColor #1E293B
+skinparam ActorBackgroundColor #F8FAFC
+skinparam UsecaseBorderColor #334155
+skinparam UsecaseBackgroundColor #FFFFFF
+skinparam PackageBorderColor #475569
+skinparam PackageBackgroundColor #F8FAFC
+
+actor "Encadrant" as Encadrant
+actor "Membre du Jury" as Jury
+Encadrant <|-- Jury
+
+rectangle "Espace Encadrant & Jury" {
+  package "Encadrement & Sujets" {
+    usecase "Consulter mes groupes suivis (R4)" as UC1
+    usecase "Signaler un conflit d'encadrement (R3)" as UC2
+    usecase "Proposer un sujet de PFE" as UC3
+    usecase "Valider / Refuser un sujet (motif R6)" as UC4
+    usecase "Vérifier l'alerte de similarité (R10)" as UC5
+  }
+
+  package "Suivi Continu & Évaluation" {
+    usecase "Ouvrir l'espace groupe (Code, Chat, % Kanban)" as UC6
+    usecase "Approuver les tâches proposées" as UC7
+    usecase "Noter et commenter les 3 livrables (R6)" as UC8
+    usecase "Pointer l'assiduité & valider justificatifs (R13)" as UC9
+    usecase "Évaluer l'étudiant (Grille filtrable PFE)" as UC10
+    usecase "Accorder ou retirer le Quitus (R7)" as UC11
+  }
+
+  package "Salles & Soutenances" {
+    usecase "Demander une salle équipée" as UC12
+    usecase "Consulter mes sessions de jury" as UC13
+    usecase "Saisir les notes (25% / 45% / 30%)" as UC14
+    usecase "Télécharger PV Officiel & Convocation PDF" as UC15
+  }
+}
+
+Encadrant --> UC1
+Encadrant --> UC2
+Encadrant --> UC3
+Encadrant --> UC4
+Encadrant --> UC6
+Encadrant --> UC7
+Encadrant --> UC8
+Encadrant --> UC9
+Encadrant --> UC10
+Encadrant --> UC11
+Encadrant --> UC12
+
+Jury --> UC13
+Jury --> UC14
+Jury --> UC15
+
+UC4 ..> UC5 : <<include>>
+UC14 ..> UC15 : <<include>>
+
+@enduml

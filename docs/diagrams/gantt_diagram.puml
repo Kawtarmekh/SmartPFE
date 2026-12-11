@@ -1,0 +1,60 @@
+@startgantt Diagramme_Gantt_SmartPFE
+title SmartPFE v2.2 — Diagramme de Gantt (Cycle SDLC 12 Semaines : S1 à S12)
+
+language fr
+Project starts 2026-09-07
+
+<style>
+ganttDiagram {
+  task {
+    BackGroundColor #E2E8F0
+    LineColor #1E293B
+    FontColor #0F172A
+  }
+  milestone {
+    BackGroundColor #1E293B
+    LineColor #0F172A
+  }
+  separator {
+    BackGroundColor #F1F5F9
+    LineColor #64748B
+    FontStyle bold
+  }
+}
+</style>
+
+-- Phase 1 : Besoins & Exigences (S1 - S2) --
+[Cahier des charges & SRS (R1-R13)] as [P1A] lasts 7 days
+[Use Cases & Product Backlog v1] as [P1B] lasts 7 days
+[P1B] starts at [P1A]'s end
+[Jalon 1 : Validation SRS & Backlog] happens at [P1B]'s end
+
+-- Phase 2 : Conception & Architecture (S3 - S4) --
+[SAD, ADR & Diagrammes UML / ERD] as [P2A] lasts 7 days
+[P2A] starts at [P1B]'s end
+[Maquettes UI/UX & Prototype 3D] as [P2B] lasts 7 days
+[P2B] starts at [P2A]'s end
+[Jalon 2 : Dossier Conception] happens at [P2B]'s end
+
+-- Phase 3 : Développement — Sprint 0 à Sprint 2 (S5 - S10) --
+[Sprint 0 (S5-S6) : Socle FastAPI, React, DB, CI & Spikes] as [S0] lasts 14 days
+[S0] starts at [P2B]'s end
+[Sprint 1 (S7-S8) : Auth RBAC, Groupes R1/R4 & Notifications] as [S1] lasts 14 days
+[S1] starts at [S0]'s end
+[Sprint 2 (S9-S10) : Sujets R10, Kanban, Code, 3 Jalons & Quitus] as [S2] lasts 14 days
+[S2] starts at [S1]'s end
+
+-- Phase 3 & 4 : Sprint 3 & Qualification (S11 - S12) --
+[Sprint 3 (S11) : Solveur R8-R11, Salles, PV PDF, Amphi 3D & Admin] as [S3] lasts 7 days
+[S3] starts at [S2]'s end
+[Phase 4 (S11-S12) : Tests Pytest, TypeScript & Recette] as [P4] lasts 7 days
+[P4] starts at [S3]'s start
+
+-- Phase 5 & 6 : Déploiement, Maintenance & Soutenance (S12) --
+[Phase 5 : Manuels, Runbook & Release v2.2] as [P5] lasts 4 days
+[P5] starts at [P4]'s end
+[Phase 6 : Maintenance, Changelog & Livraison finale] as [P6] lasts 3 days
+[P6] starts at [P5]'s end
+[Soutenance & Démo SmartPFE] happens at [P6]'s end
+
+@endgantt

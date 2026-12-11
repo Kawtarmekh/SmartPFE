@@ -1,3 +1,8 @@
+/**
+ * Page étudiante de visite 3D de l'amphithéâtre.
+ * Reste verrouillée tant qu'aucune soutenance n'est planifiée pour le groupe ; dès confirmation,
+ * affiche la date, la salle, le jury et la visite interactive Three.js.
+ */
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ThreeAmphitheater } from '../../components/ThreeAmphitheater';

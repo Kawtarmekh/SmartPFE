@@ -1,3 +1,8 @@
+"""
+Module Groupes & Affectations (préfixe /api/groups).
+Gère la constitution des groupes d'étudiants (unicité R1 : 1 étudiant = 1 groupe),
+l'affectation d'un encadrant (plafond R4 = 5 groupes) et le signalement de conflits (R3).
+"""
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status

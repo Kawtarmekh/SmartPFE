@@ -1,3 +1,7 @@
+"""
+Module Notifications in-app (préfixe /api/notifications).
+Alimente la cloche de notifications de l'interface React et permet de marquer les alertes comme lues.
+"""
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session

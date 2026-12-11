@@ -1,64 +1,60 @@
 @startuml Diagramme_Etats_Transitions_SmartPFE
-title Diagramme d'États-Transitions des Entités Métier Clés
+title Système SmartPFE v2.2 — Diagramme d'États-Transitions (Conforme à models.py)
 
-' ==========================================
-' ÉTATS D'UNE PROPOSITION DE SUJET
-' ==========================================
-state "Proposition de Sujet (SubjectProposal)" as ProposalState {
-    [*] --> DRAFT : Brouillon initial
-    DRAFT --> SUBMITTED : Soumission binôme
-    SUBMITTED --> REJECTED : Similarité excessive (>= 85%)
-    SUBMITTED --> UNDER_REVIEW : Analyse par encadrant
-    UNDER_REVIEW --> DRAFT : Demande de modifications
-    UNDER_REVIEW --> REJECTED : Refus motivé
-    UNDER_REVIEW --> APPROVED : Accord pédagogique
-    APPROVED --> MERGED : Conversion en Projet officiel
-    MERGED --> [*]
-    REJECTED --> [*]
+hide empty description
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam state {
+  BackgroundColor #F8FAFC
+  BorderColor #0F2342
+  ArrowColor #1D4ED8
 }
 
---
-
-' ==========================================
-' ÉTATS D'UN PROJET DE FIN D'ÉTUDES
-' ==========================================
-state "Projet PFE (Project)" as ProjectState {
-    [*] --> IN_PROGRESS : Initialisation suite à validation sujet
-    IN_PROGRESS --> IN_PROGRESS : Dépôt jalons & pointage réunions
-    IN_PROGRESS --> QUITUS_GRANTED : Mémoire validé (>=10/20) + Assiduité OK
-    QUITUS_GRANTED --> DEFENSE_SCHEDULED : Affectation salle, jury & horaire
-    DEFENSE_SCHEDULED --> DEFENSE_SCHEDULED : Modification date / salle
-    DEFENSE_SCHEDULED --> COMPLETED : Soutenance délibérée & PV émis
-    COMPLETED --> ARCHIVED : Archivage académique
-    ARCHIVED --> [*]
+state "Compte Utilisateur (AccountStatus)" as AccState {
+    [*] --> PENDING_ACC
+    PENDING_ACC : PENDING
+    ACTIVE_ACC : ACTIVE
+    DISABLED_ACC : DISABLED
+    PENDING_ACC --> ACTIVE_ACC : Approbation Admin
+    PENDING_ACC --> DISABLED_ACC : Refus Admin
+    ACTIVE_ACC --> DISABLED_ACC : Désactivation
+    DISABLED_ACC --> ACTIVE_ACC : Réactivation
 }
 
---
+state "Proposition de Sujet (ProposalStatus)" as ProposalState {
+    [*] --> PROPOSED
+    PROPOSED --> REJECTED_PROP : Similarité >= 85% (R10)
+    PROPOSED --> IN_DISCUSSION : Échanges privés (R2)
+    IN_DISCUSSION --> REJECTED_PROP : Refus avec motif (R6)
+    IN_DISCUSSION --> APPROVED_PROP : Accord + Création Project
+    REJECTED_PROP : REJECTED
+    APPROVED_PROP : APPROVED
+    APPROVED_PROP --> [*]
+    REJECTED_PROP --> [*]
+}
 
-' ==========================================
-' ÉTATS D'UN LIVRABLE
-' ==========================================
-state "Livrable Pédagogique (Deliverable)" as DeliverableState {
-    [*] --> DRAFT_DELIV : Préparation
-    DRAFT_DELIV --> SUBMITTED_DELIV : Upload document (PDF/ZIP)
-    SUBMITTED_DELIV --> APPROVED_DELIV : Validation encadrant (Note >= 10/20)
-    SUBMITTED_DELIV --> REJECTED_DELIV : Refus encadrant (Note < 10/20)
-    REJECTED_DELIV --> SUBMITTED_DELIV : Nouvelle version incrémentée (v2, v3)
+state "Livrable Pédagogique (ReviewStatus)" as DelivState {
+    [*] --> PENDING_DELIV
+    PENDING_DELIV : PENDING (PDF <= 20 Mo)
+    APPROVED_DELIV : APPROVED
+    REVISION_NEEDED : REVISION_NEEDED
+    REJECTED_DELIV : REJECTED
+    PENDING_DELIV --> APPROVED_DELIV : Validation + note
+    PENDING_DELIV --> REVISION_NEEDED : Demande révision (R6)
+    PENDING_DELIV --> REJECTED_DELIV : Refus motivé (R6)
+    REVISION_NEEDED --> PENDING_DELIV : Nouvelle version (vN+1)
+    REJECTED_DELIV --> PENDING_DELIV : Nouvelle version
     APPROVED_DELIV --> [*]
 }
 
---
-
-' ==========================================
-' ÉTATS D'UNE SESSION DE SOUTENANCE
-' ==========================================
-state "Session de Soutenance (DefenseSession)" as DefenseSessionState {
-    [*] --> SCHEDULED : Ordonnancement automatique zéro-conflit
-    SCHEDULED --> CONFIRMED : Convocations signées et diffusées
-    SCHEDULED --> CANCELLED : Annulation imprévue
-    CONFIRMED --> COMPLETED : Délibérations jury & signature PV
-    CANCELLED --> [*]
+state "Session de Soutenance (DefenseStatus)" as DefState {
+    [*] --> SCHEDULED
+    SCHEDULED --> POSTPONED : Report avec motif (R12)
+    SCHEDULED --> CANCELLED : Annulation
+    POSTPONED --> SCHEDULED : Replanification
+    SCHEDULED --> COMPLETED : Notes 25/45/30 + PV PDF
     COMPLETED --> [*]
+    CANCELLED --> [*]
 }
 
 @enduml

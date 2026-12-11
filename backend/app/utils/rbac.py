@@ -1,3 +1,8 @@
+"""
+Contrôle d'accès basé sur les rôles (RBAC) et cloisonnement strict des groupes (règles R1, R5).
+Vérifie le token JWT, autorise uniquement les rôles attendus (require_role) et bloque par HTTP 403
+tout étudiant essayant d'accéder aux données d'un autre groupe ou projet.
+"""
 from typing import List, Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer

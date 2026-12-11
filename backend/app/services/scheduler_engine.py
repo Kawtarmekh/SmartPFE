@@ -1,3 +1,8 @@
+"""
+Moteur d'ordonnancement Zéro-Conflit des soutenances (règles R7, R8, R9, R11).
+Planifie uniquement les projets ayant reçu le Quitus (R7), empêche toute double réservation
+de salle ou d'enseignant (R8), respecte le quota journalier (R9) et forme un jury de 3 profs distincts (R11).
+"""
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
