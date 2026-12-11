@@ -19,7 +19,9 @@ class StudentRegister(BaseModel):
     full_name: str
     cne: str
     filiere: str
-    level: str = "5ème Année"
+    level: str = "Licence"  # Licence, Master, Doctorat
+    laboratory: Optional[str] = None
+    thesis_director: Optional[str] = None
 
 class SupervisorRegister(BaseModel):
     email: EmailStr
@@ -28,6 +30,7 @@ class SupervisorRegister(BaseModel):
     department: str
     grade: str
     specialties: Optional[str] = None
+    supervised_levels: str = "Licence,Master,Doctorat"
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -45,9 +48,12 @@ class UserOut(BaseModel):
     cne: Optional[str] = None
     filiere: Optional[str] = None
     level: Optional[str] = None
+    laboratory: Optional[str] = None
+    thesis_director: Optional[str] = None
     department: Optional[str] = None
     grade: Optional[str] = None
     specialties: Optional[str] = None
+    supervised_levels: Optional[str] = "Licence,Master,Doctorat"
     max_groups: Optional[int] = 5
     max_defenses_per_day: Optional[int] = 6
     can_assign_groups: Optional[bool] = False
@@ -64,11 +70,35 @@ class TokenResponse(BaseModel):
 class UserStatusUpdate(BaseModel):
     account_status: AccountStatus
 
+class ProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    filiere: Optional[str] = None
+    level: Optional[str] = None
+    laboratory: Optional[str] = None
+    thesis_director: Optional[str] = None
+    department: Optional[str] = None
+    grade: Optional[str] = None
+    specialties: Optional[str] = None
+    supervised_levels: Optional[str] = None
+
+class PasswordChangeRequest(BaseModel):
+    old_password: str
+    new_password: str
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
 
 # --- GROUP SCHEMAS ---
 class GroupCreate(BaseModel):
     name: str
     filiere: str
+    level: str = "Licence"
+    solo_derogation: bool = False
     academic_year: str = "2025-2026"
     student_ids: List[int] = []
 
@@ -98,6 +128,7 @@ class GroupAssignmentOut(BaseModel):
 class ProjectSummaryOut(BaseModel):
     id: int
     group_id: int
+    level: str = "Licence"
     title: str
     description: str
     objectives: Optional[str] = None
@@ -111,10 +142,38 @@ class ProjectSummaryOut(BaseModel):
     class Config:
         from_attributes = True
 
+class StudentGroupBriefOut(BaseModel):
+    id: int
+    name: str
+    filiere: str
+    level: str = "Licence"
+    solo_derogation: bool = False
+    academic_year: str
+    members: List[GroupMemberOut] = []
+    assignments: List[GroupAssignmentOut] = []
+
+    class Config:
+        from_attributes = True
+
+class DefenseProjectOut(BaseModel):
+    id: int
+    group_id: int
+    level: str = "Licence"
+    title: str
+    description: str
+    status: ProjectStatus
+    quitus_granted: bool
+    group: Optional[StudentGroupBriefOut] = None
+
+    class Config:
+        from_attributes = True
+
 class StudentGroupOut(BaseModel):
     id: int
     name: str
     filiere: str
+    level: str = "Licence"
+    solo_derogation: bool = False
     academic_year: str
     created_by_id: Optional[int]
     created_at: datetime
@@ -141,6 +200,8 @@ class ProposalCreate(BaseModel):
     technologies: Optional[str] = None
     company_name: Optional[str] = None
     difference_note: Optional[str] = None
+    level: Optional[str] = None
+    is_catalog: bool = False
 
 class ProposalDecision(BaseModel):
     status: ProposalStatus # approved or rejected
@@ -149,9 +210,11 @@ class ProposalDecision(BaseModel):
 
 class SubjectProposalOut(BaseModel):
     id: int
-    group_id: int
+    group_id: Optional[int] = None
     proposed_by_id: int
     proposer: Optional[UserOut] = None
+    level: str = "Licence"
+    is_catalog: bool = False
     title: str
     description: str
     objectives: Optional[str] = None
@@ -167,11 +230,28 @@ class SubjectProposalOut(BaseModel):
     class Config:
         from_attributes = True
 
+class SubjectInterestCreate(BaseModel):
+    message: Optional[str] = None
+
+class SubjectInterestOut(BaseModel):
+    id: int
+    student_id: int
+    proposal_id: int
+    message: Optional[str] = None
+    status: str
+    created_at: datetime
+    student: Optional[UserOut] = None
+
+    class Config:
+        from_attributes = True
+
 
 # --- PROJECT SCHEMAS ---
 class ProjectOut(BaseModel):
     id: int
     group_id: int
+    level: str = "Licence"
+    is_abandoned: bool = False
     title: str
     description: str
     objectives: Optional[str] = None
@@ -269,7 +349,7 @@ class CodeVersionOut(BaseModel):
         from_attributes = True
 
 
-# --- JOURNAL ENTRY SCHEMAS ---
+# --- JOURNAL ENTRY & WEEKLY LOG SCHEMAS ---
 class JournalEntryCreate(BaseModel):
     week_number: int
     text: str
@@ -281,6 +361,36 @@ class JournalEntryOut(BaseModel):
     week_number: int
     text: str
     created_at: datetime
+    student: Optional[UserOut] = None
+
+    class Config:
+        from_attributes = True
+
+class WeeklyLogCreate(BaseModel):
+    week_number: int
+    log_date: str
+    done_content: str
+    difficulties: Optional[str] = None
+    next_steps: Optional[str] = None
+
+class WeeklyLogComment(BaseModel):
+    supervisor_comment: str
+
+class WeeklyLogOut(BaseModel):
+    id: int
+    project_id: int
+    student_id: int
+    week_number: int
+    log_date: str
+    done_content: str
+    difficulties: Optional[str] = None
+    next_steps: Optional[str] = None
+    attachment_path: Optional[str] = None
+    supervisor_comment: Optional[str] = None
+    commented_at: Optional[datetime] = None
+    is_locked: bool
+    created_at: datetime
+    updated_at: datetime
     student: Optional[UserOut] = None
 
     class Config:
@@ -393,6 +503,9 @@ class DefenseGrading(BaseModel):
     notes_presentation: float = Field(..., ge=0, le=20)
     notes_work: float = Field(..., ge=0, le=20)
     notes_report: float = Field(..., ge=0, le=20)
+    supervisor_comments: Optional[str] = None
+    jury_comments: Optional[str] = None
+    publish_immediately: bool = False
 
 class DefenseSessionOut(BaseModel):
     id: int
@@ -401,6 +514,7 @@ class DefenseSessionOut(BaseModel):
     date: str
     start_time: str
     end_time: str
+    duration_minutes: int = 60
     status: DefenseStatus
     original_date: Optional[str] = None
     postponement_reason: Optional[str] = None
@@ -409,12 +523,16 @@ class DefenseSessionOut(BaseModel):
     notes_report: Optional[float] = None
     final_grade: Optional[float] = None
     mention: Optional[str] = None
+    supervisor_comments: Optional[str] = None
+    jury_comments: Optional[str] = None
+    grades_published: bool = False
+    published_at: Optional[datetime] = None
     pv_generated: bool
     pv_path: Optional[str] = None
     created_at: datetime
     room: Optional[RoomOut] = None
     jury_members: List[JuryMemberOut] = []
-    project: Optional[Any] = None
+    project: Optional[DefenseProjectOut] = None
 
     class Config:
         from_attributes = True
@@ -426,14 +544,22 @@ class AutoScheduleRequest(BaseModel):
     daily_start_time: str = "08:30"
     daily_end_time: str = "17:30"
     max_defenses_per_day_per_prof: int = 6
+    level: Optional[str] = None
+
+class PostponeDefenseRequest(BaseModel):
+    new_date: str
+    new_start_time: str
+    new_end_time: str
+    reason: str
 
 
-# --- ATTENDANCE SCHEMAS ---
+# --- ATTENDANCE & ACADEMIC DOSSIER SCHEMAS ---
 class AttendanceOut(BaseModel):
     id: int
     student_id: int
     course_name: str
     session_date: datetime
+    week_number: Optional[int] = None
     status: AttendanceStatus
     justification_file: Optional[str] = None
     justification_reason: Optional[str] = None
@@ -450,10 +576,59 @@ class AttendanceMarkRequest(BaseModel):
     student_id: int
     course_name: str = "Réunion d'encadrement PFE"
     session_date: Optional[datetime] = None
+    week_number: Optional[int] = None
     status: AttendanceStatus
 
 class JustificationReviewRequest(BaseModel):
-    decision: str  # "approved" or "rejected"
+    decision: str  # kept optional for backward compatibility
+
+class StudentModuleRecordOut(BaseModel):
+    id: int
+    module_code: str
+    module_name: str
+    semester: str
+    grade: float
+    total_sessions: int
+    present_count: int
+    absent_count: int
+    attendance_rate: float = 0.0
+
+    class Config:
+        from_attributes = True
+
+class AcademicDossierOut(BaseModel):
+    student: UserOut
+    filiere: Optional[str] = None
+    level: Optional[str] = None
+    project_title: Optional[str] = None
+    modules: List[StudentModuleRecordOut] = []
+    overall_average: Optional[float] = None
+    global_module_attendance_rate: float = 100.0
+    pfe_sessions: List[AttendanceOut] = []
+
+
+# --- LEVEL RULE SCHEMAS ---
+class LevelRuleOut(BaseModel):
+    id: int
+    level: str
+    min_group_size: int
+    max_group_size: int
+    allow_solo_derogation: bool
+    deliverables_label: str
+    jury_size: int
+    defense_duration_minutes: int
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class LevelRuleUpdate(BaseModel):
+    min_group_size: int = Field(..., ge=1, le=5)
+    max_group_size: int = Field(..., ge=1, le=6)
+    allow_solo_derogation: bool = True
+    deliverables_label: str
+    jury_size: int = Field(..., ge=2, le=7)
+    defense_duration_minutes: int = Field(..., ge=20, le=180)
 
 
 # --- NOTIFICATION & ALERT SCHEMAS ---

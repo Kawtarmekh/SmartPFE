@@ -7,6 +7,7 @@ import {
   FolderGit2, Calendar, FileText, CheckCircle2, AlertCircle, Clock,
   ArrowRight, Award, Box, Users, MessageSquare, Sparkles, Lock, MapPin
 } from 'lucide-react';
+import { UnassignedStudentPortal } from '../../components/UnassignedStudentPortal';
 
 export const StudentDashboard: React.FC = () => {
   const { user } = useAuth();
@@ -46,24 +47,7 @@ export const StudentDashboard: React.FC = () => {
 
   // Phase 1: Étudiant sans groupe
   if (!group) {
-    return (
-      <div className="p-6 max-w-4xl mx-auto space-y-6">
-        <div className="bg-white p-8 rounded-3xl border border-cream-300 shadow-sm text-center space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-coral-50 border border-coral-200 text-coral-500 flex items-center justify-center mx-auto text-2xl font-bold">
-            👥
-          </div>
-          <h2 className="text-xl font-bold text-navy-900">En attente d'affectation de binôme</h2>
-          <p className="text-sm text-slate-600 max-w-lg mx-auto">
-            Vous serez prochainement affecté à un groupe de travail et un encadrant par le responsable pédagogique de votre filière (<span className="font-semibold text-royal-600">{user?.filiere}</span>).
-          </p>
-          <div className="p-4 bg-cream-50 rounded-2xl border border-cream-200 text-xs text-slate-600 inline-block text-left">
-            <div>• CNE : <span className="font-semibold text-navy-900">{user?.cne}</span></div>
-            <div>• Filière : <span className="font-semibold text-navy-900">{user?.filiere}</span></div>
-            <div>• Niveau : <span className="font-semibold text-navy-900">{user?.level}</span></div>
-          </div>
-        </div>
-      </div>
-    );
+    return <UnassignedStudentPortal />;
   }
 
   const supervisor = group.assignments?.find(a => a.status === 'active')?.supervisor;
@@ -76,7 +60,7 @@ export const StudentDashboard: React.FC = () => {
         <div className="relative z-10 max-w-2xl space-y-2">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-azure-500/20 border border-azure-400/30 text-azure-300 text-xs font-bold">
             <Sparkles className="w-3.5 h-3.5 text-coral-400" />
-            <span>Filière {group.filiere} · {group.academic_year}</span>
+            <span>{group.level || user?.level || 'Licence'} · Filière {group.filiere} · {group.academic_year}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
             Bonjour, {user?.full_name} !
@@ -153,6 +137,31 @@ export const StudentDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Focus Box : Note PFE Publiée */}
+      {defense && defense.status === 'completed' && defense.grades_published && (
+        <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 p-6 rounded-3xl border border-emerald-400/30 text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">
+          <div className="space-y-1">
+            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-200 text-xs font-bold border border-emerald-400/30">
+              <Award className="w-3.5 h-3.5" />
+              <span>Votre note de PFE est disponible</span>
+            </div>
+            <h2 className="text-xl font-black text-white">
+              Note officielle : {defense.final_grade} / 20 — Mention {defense.mention}
+            </h2>
+            <p className="text-xs text-emerald-100">
+              Consultez les commentaires de votre encadrant et du jury, et téléchargez votre PV officiel.
+            </p>
+          </div>
+          <Link
+            to="/student/defense"
+            className="px-5 py-2.5 bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl text-xs font-extrabold shadow transition flex items-center gap-1.5 shrink-0"
+          >
+            <span>Voir ma note & PV</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+      )}
 
       {/* Focus Box : Salle 3D d'Amphithéâtre Conditionnée */}
       {hasScheduledDefense ? (

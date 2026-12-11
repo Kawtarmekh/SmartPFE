@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { attendancesApi, groupsApi } from '../../services/api';
 import { StudentGroup } from '../../types';
-import { Clock, AlertTriangle, CheckCircle2, XCircle, Plus, Search, ShieldCheck } from 'lucide-react';
+import { StudentDossierModal } from '../../components/StudentDossierModal';
+import { Clock, AlertTriangle, CheckCircle2, Plus, Search, FileText, GraduationCap, Paperclip } from 'lucide-react';
 
 export const SupervisorAttendancesPage: React.FC = () => {
   const [records, setRecords] = useState<any[]>([]);
@@ -9,12 +10,14 @@ export const SupervisorAttendancesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [filterGroup, setFilterGroup] = useState<string>('ALL');
   const [searchStudent, setSearchStudent] = useState('');
+  const [dossierStudentId, setDossierStudentId] = useState<number | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Quick mark attendance form
   const [markStudentId, setMarkStudentId] = useState<string>('');
-  const [markStatus, setMarkStatus] = useState<'present' | 'absent'>('present');
+  const [markStatus, setMarkStatus] = useState<'present' | 'absent' | 'late'>('present');
   const [markCourse, setMarkCourse] = useState("Réunion d'encadrement PFE");
+  const [markWeek, setMarkWeek] = useState<string>('');
 
   const loadData = async () => {
     try {
@@ -47,6 +50,7 @@ export const SupervisorAttendancesPage: React.FC = () => {
         student_id: Number(markStudentId),
         course_name: markCourse,
         status: markStatus,
+        week_number: markWeek ? Number(markWeek) : undefined,
       });
       setStatusMsg({ type: 'success', text: "Pointage d'assiduité enregistré avec succès." });
       loadData();
@@ -55,32 +59,7 @@ export const SupervisorAttendancesPage: React.FC = () => {
     }
   };
 
-  const handleReviewJustification = async (attId: number, decision: 'approved' | 'rejected') => {
-    setStatusMsg(null);
-    try {
-      await attendancesApi.reviewJustification(attId, decision);
-      setStatusMsg({
-        type: 'success',
-        text: decision === 'approved' ? "Justificatif accepté (absence justifiée)." : "Justificatif refusé.",
-      });
-      loadData();
-    } catch (err: any) {
-      setStatusMsg({ type: 'error', text: err.response?.data?.detail || "Erreur lors du traitement." });
-    }
-  };
-
-  // Compute absenteeism alerts (>= 3 unexcused absences) per student
-  const unexcusedByStudent: Record<number, { name: string; group: string; count: number }> = {};
-  records.forEach((r) => {
-    if (r.status === 'absent') {
-      if (!unexcusedByStudent[r.student_id]) {
-        unexcusedByStudent[r.student_id] = { name: r.student_name, group: r.group_name, count: 0 };
-      }
-      unexcusedByStudent[r.student_id].count += 1;
-    }
-  });
-  const criticalAlerts = Object.entries(unexcusedByStudent).filter(([, info]) => info.count >= 3);
-  const pendingJustifications = records.filter((r) => r.justification_status === 'pending');
+  const attachedJustifications = records.filter((r) => Boolean(r.justification_file));
 
   const filteredRecords = records.filter((r) => {
     const matchGroup = filterGroup === 'ALL' || String(r.group_id) === filterGroup;
@@ -106,92 +85,81 @@ export const SupervisorAttendancesPage: React.FC = () => {
         <div className="space-y-1">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-coral-500/20 text-coral-300 text-xs font-bold border border-coral-500/30">
             <Clock className="w-3.5 h-3.5" />
-            <span>Suivi Confidentiel de l'Assiduité & Absentéisme (R13)</span>
+            <span>Suivi Confidentiel des Séances & Justificatifs (R13)</span>
           </div>
           <h1 className="text-2xl font-black tracking-tight text-white">
-            Gestion des Présences & Justificatifs
+            Gestion des Présences & Consultation des Justificatifs
           </h1>
           <p className="text-xs sm:text-sm text-slate-300">
-            Pointez les réunions d'encadrement, examinez les justificatifs médicaux et détectez les seuils d'absentéisme.
+            Pointez les séances hebdomadaires (Présent, Retard, Absent) et consultez directement les justificatifs déposés par vos étudiants ainsi que leur dossier académique.
           </p>
         </div>
 
         <div className="flex gap-3">
           <div className="bg-navy-900/90 px-4 py-3 rounded-2xl border border-navy-700 text-center">
-            <div className="text-2xl font-black text-coral-400">{criticalAlerts.length}</div>
-            <div className="text-[10px] text-slate-300">Alertes ≥ 3 absences</div>
+            <div className="text-2xl font-black text-azure-400">{records.length}</div>
+            <div className="text-[10px] text-slate-300">Séances pointées</div>
           </div>
           <div className="bg-navy-900/90 px-4 py-3 rounded-2xl border border-navy-700 text-center">
-            <div className="text-2xl font-black text-azure-400">{pendingJustifications.length}</div>
-            <div className="text-[10px] text-slate-300">Justificatifs à valider</div>
+            <div className="text-2xl font-black text-emerald-400">{attachedJustifications.length}</div>
+            <div className="text-[10px] text-slate-300">Justificatifs joints</div>
           </div>
         </div>
       </div>
 
       {statusMsg && (
-        <div className={`p-4 rounded-2xl text-xs flex items-center space-x-2.5 ${
-          statusMsg.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-coral-50 text-coral-700 border border-coral-200'
-        }`}>
-          {statusMsg.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+        <div
+          className={`p-4 rounded-2xl text-xs flex items-center space-x-2.5 ${
+            statusMsg.type === 'success'
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : 'bg-coral-50 text-coral-700 border border-coral-200'
+          }`}
+        >
+          {statusMsg.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
           <span>{statusMsg.text}</span>
         </div>
       )}
 
-      {/* Alertes Absentéisme Critique */}
-      {criticalAlerts.length > 0 && (
-        <div className="bg-coral-50 border border-coral-300 p-5 rounded-3xl space-y-2">
-          <div className="flex items-center gap-2 text-coral-800 font-extrabold text-sm">
-            <AlertTriangle className="w-5 h-5 text-coral-600" />
-            <span>Alertes d'Absentéisme Critique (≥ 3 absences non justifiées)</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-            {criticalAlerts.map(([sid, info]) => (
-              <div key={sid} className="bg-white p-3.5 rounded-2xl border border-coral-200 flex items-center justify-between text-xs">
-                <div>
-                  <div className="font-extrabold text-navy-900">{info.name}</div>
-                  <div className="text-[11px] text-slate-500">{info.group}</div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-coral-100 text-coral-800 font-black">
-                  {info.count} absences
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Justificatifs en attente de validation */}
-      {pendingJustifications.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 p-5 rounded-3xl space-y-3">
-          <h2 className="text-sm font-extrabold text-amber-900">Justificatifs d'absence soumis par vos étudiants</h2>
-          <div className="space-y-2.5">
-            {pendingJustifications.map((att) => (
-              <div key={att.id} className="bg-white p-4 rounded-2xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Justificatifs joints par les étudiants (consultation directe) */}
+      {attachedJustifications.length > 0 && (
+        <div className="bg-azure-50 border border-azure-200 p-5 rounded-3xl space-y-3">
+          <h2 className="text-sm font-extrabold text-navy-900 flex items-center gap-2">
+            <Paperclip className="w-4 h-4 text-azure-600" />
+            <span>Justificatifs d'absence déposés par vos étudiants</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {attachedJustifications.map((att) => (
+              <div
+                key={att.id}
+                className="bg-white p-4 rounded-2xl border border-azure-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
                 <div className="space-y-1 text-xs">
                   <div className="font-extrabold text-navy-900">
                     {att.student_name} <span className="text-slate-400 font-normal">({att.group_name})</span>
                   </div>
                   <div className="text-slate-500">
                     Séance : <strong>{att.course_name}</strong> · {new Date(att.session_date).toLocaleDateString('fr-FR')}
+                    {att.week_number ? ` · Semaine ${att.week_number}` : ''}
                   </div>
-                  <p className="text-amber-800 italic">Motif : "{att.justification_reason}"</p>
+                  {att.justification_reason && (
+                    <p className="text-slate-700 italic">Motif : "{att.justification_reason}"</p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => handleReviewJustification(att.id, 'approved')}
-                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 transition"
+                  <a
+                    href={attendancesApi.getJustificationUrl(att.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3.5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Accepter</span>
-                  </button>
-                  <button
-                    onClick={() => handleReviewJustification(att.id, 'rejected')}
-                    className="px-3.5 py-2 bg-coral-600 hover:bg-coral-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 transition"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>Refuser</span>
-                  </button>
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Voir pièce</span>
+                  </a>
                 </div>
               </div>
             ))}
@@ -224,7 +192,7 @@ export const SupervisorAttendancesPage: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-3">
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Séance / Réunion *</label>
             <input
               type="text"
@@ -232,6 +200,18 @@ export const SupervisorAttendancesPage: React.FC = () => {
               value={markCourse}
               onChange={(e) => setMarkCourse(e.target.value)}
               className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div className="sm:col-span-1">
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Sem.</label>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={markWeek}
+              onChange={(e) => setMarkWeek(e.target.value)}
+              placeholder="S#"
+              className="w-full px-2.5 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl"
             />
           </div>
           <div className="sm:col-span-2">
@@ -242,6 +222,7 @@ export const SupervisorAttendancesPage: React.FC = () => {
               className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white"
             >
               <option value="present">Présent</option>
+              <option value="late">En retard</option>
               <option value="absent">Absent</option>
             </select>
           </div>
@@ -294,6 +275,7 @@ export const SupervisorAttendancesPage: React.FC = () => {
                 <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4">Statut</th>
                 <th className="py-3 px-4">Justificatif</th>
+                <th className="py-3 px-4 text-right">Dossier</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-cream-200">
@@ -304,21 +286,57 @@ export const SupervisorAttendancesPage: React.FC = () => {
                     <span className="ml-1.5 text-[10px] font-mono text-slate-400">{r.student_cne}</span>
                   </td>
                   <td className="py-3 px-4 text-slate-600">{r.group_name}</td>
-                  <td className="py-3 px-4 text-slate-600">{r.course_name}</td>
+                  <td className="py-3 px-4 text-slate-600">
+                    {r.course_name}
+                    {r.week_number ? (
+                      <span className="ml-1.5 text-[10px] font-bold text-royal-600">(S{r.week_number})</span>
+                    ) : null}
+                  </td>
                   <td className="py-3 px-4 text-slate-500">{new Date(r.session_date).toLocaleDateString('fr-FR')}</td>
                   <td className="py-3 px-4">
-                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      r.status === 'present'
-                        ? 'bg-emerald-100 text-emerald-800'
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        r.status === 'present'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : r.status === 'late'
+                          ? 'bg-amber-100 text-amber-800'
+                          : r.status === 'justified'
+                          ? 'bg-azure-100 text-azure-800'
+                          : 'bg-coral-100 text-coral-800'
+                      }`}
+                    >
+                      {r.status === 'present'
+                        ? 'Présent'
+                        : r.status === 'late'
+                        ? 'En retard'
                         : r.status === 'justified'
-                        ? 'bg-azure-100 text-azure-800'
-                        : 'bg-coral-100 text-coral-800'
-                    }`}>
-                      {r.status === 'present' ? 'Présent' : r.status === 'justified' ? 'Absence Justifiée' : 'Absent'}
+                        ? 'Absence Justifiée'
+                        : 'Absent'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-[11px] text-slate-500">
-                    {r.justification_status === 'pending' ? 'En attente de validation' : r.justification_reason || '—'}
+                  <td className="py-3 px-4 text-[11px] text-slate-600">
+                    {r.justification_file ? (
+                      <a
+                        href={attendancesApi.getJustificationUrl(r.id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-royal-600 hover:underline font-semibold inline-flex items-center gap-1"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>{r.justification_reason || 'Pièce jointe'}</span>
+                      </a>
+                    ) : (
+                      r.justification_reason || '—'
+                    )}
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    <button
+                      onClick={() => setDossierStudentId(r.student_id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-royal-50 hover:bg-royal-100 text-royal-700 rounded-lg text-[11px] font-bold"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      <span>Dossier</span>
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -326,6 +344,8 @@ export const SupervisorAttendancesPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      <StudentDossierModal studentId={dossierStudentId} onClose={() => setDossierStudentId(null)} />
     </div>
   );
 };

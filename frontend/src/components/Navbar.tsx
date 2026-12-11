@@ -66,13 +66,32 @@ export const Navbar: React.FC = () => {
                 <NotificationBell />
                 <div className="h-6 w-px bg-slate-200 mx-1" />
                 <div className="flex items-center space-x-3">
-                  <div className="text-right hidden sm:block">
+                  <Link to="/profile" className="text-right hidden sm:block hover:opacity-80 transition">
                     <div className="text-sm font-extrabold text-navy-900 leading-tight">{user.full_name}</div>
-                    <div className="mt-0.5">{roleBadge()}</div>
-                  </div>
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-navy-900 via-royal-700 to-azure-500 border border-royal-400 flex items-center justify-center text-cream-50 font-black shadow-sm">
-                    {user.full_name.charAt(0)}
-                  </div>
+                    <div className="mt-0.5 flex items-center justify-end gap-1.5">
+                      {user.level && user.role === 'student' && (
+                        <span className="bg-cream-100 text-navy-800 text-[10px] px-2 py-0.5 rounded-full font-bold border border-cream-300">
+                          {user.level}
+                        </span>
+                      )}
+                      {roleBadge()}
+                    </div>
+                  </Link>
+                  <Link
+                    to="/profile"
+                    title="Mon Profil & Sécurité"
+                    className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-navy-900 via-royal-700 to-azure-500 border border-royal-400 flex items-center justify-center text-cream-50 font-black shadow-sm overflow-hidden hover:scale-105 transition"
+                  >
+                    {user.photo ? (
+                      <img
+                        src={`http://127.0.0.1:8000${user.photo}`}
+                        alt={user.full_name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      user.full_name.charAt(0)
+                    )}
+                  </Link>
                   <button
                     onClick={handleLogout}
                     className="p-2 text-slate-400 hover:text-coral-600 hover:bg-coral-50 rounded-xl transition"

@@ -10,14 +10,18 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import (
     User, UserRole, SubjectProposal, ProposalStatus, Project, ProjectStatus,
-    Alert, AlertType
+    Alert, AlertType, StudentGroup, SubjectInterest
 )
-from app.schemas import ProposalCreate, ProposalDecision, SubjectProposalOut, ProjectOut
+from app.schemas import (
+    ProposalCreate, ProposalDecision, SubjectProposalOut, ProjectOut,
+    SubjectInterestCreate, SubjectInterestOut
+)
 from app.utils.rbac import get_current_user, require_role, verify_student_group_access
 from app.services.similarity_service import check_proposal_similarity, normalize_text
 from app.services.audit_service import log_action, create_notification
 
 router = APIRouter(prefix="/groups/{group_id}/proposals", tags=["Propositions de Sujets"])
+catalog_router = APIRouter(prefix="/proposals", tags=["Catalogue & Propositions Individuelles"])
 
 @router.get("", response_model=List[SubjectProposalOut])
 def get_group_proposals(
@@ -48,10 +52,13 @@ def create_proposal(
 
     # Run preliminary similarity check
     score, similar_prop, severity = check_proposal_similarity(payload.title, payload.description, None, db)
+    group = db.query(StudentGroup).filter(StudentGroup.id == group_id).first()
 
     proposal = SubjectProposal(
         group_id=group_id,
         proposed_by_id=current_user.id,
+        level=(group.level if group else None) or payload.level or "Licence",
+        is_catalog=False,
         title=payload.title,
         description=payload.description,
         objectives=payload.objectives,
@@ -159,8 +166,10 @@ def decide_proposal(
         existing_proj = db.query(Project).filter(Project.group_id == group_id).first()
         if not existing_proj:
             # Create the locked project
+            group = proposal.group
             project = Project(
                 group_id=group_id,
+                level=(group.level if group else proposal.level) or "Licence",
                 title=proposal.title,
                 description=proposal.description,
                 objectives=proposal.objectives,
@@ -185,3 +194,156 @@ def decide_proposal(
         return proposal
 
     raise HTTPException(status_code=400, detail="Statut de décision non valide.")
+
+
+# --- CATALOGUE & PROPOSITIONS INDIVIDUELLES (Sans Groupe / Multi-niveaux) ---
+@catalog_router.get("/catalog", response_model=List[SubjectProposalOut])
+def list_catalog_proposals(
+    level: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Catalogue des sujets publiés en lecture seule, filtrable par niveau (Licence/Master/Doctorat)."""
+    query = db.query(SubjectProposal).filter(SubjectProposal.is_catalog == True)
+    target_level = level
+    if not target_level and current_user.role == UserRole.STUDENT:
+        target_level = current_user.level or "Licence"
+    if target_level and target_level != "Tous":
+        query = query.filter(SubjectProposal.level == target_level)
+    return query.order_by(SubjectProposal.created_at.desc()).all()
+
+
+@catalog_router.post("/catalog", response_model=SubjectProposalOut)
+def publish_catalog_subject(
+    payload: ProposalCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.SUPERVISOR, UserRole.ADMIN])),
+):
+    """Permet à un encadrant (avec ou sans groupe) de publier un sujet dans le catalogue d'un niveau."""
+    target_level = payload.level if payload.level in ("Licence", "Master", "Doctorat") else "Licence"
+    proposal = SubjectProposal(
+        group_id=None,
+        proposed_by_id=current_user.id,
+        level=target_level,
+        is_catalog=True,
+        title=payload.title,
+        description=payload.description,
+        objectives=payload.objectives,
+        technologies=payload.technologies,
+        company_name=payload.company_name,
+        status=ProposalStatus.PROPOSED,
+        normalized_title=normalize_text(payload.title),
+        created_at=datetime.utcnow(),
+    )
+    db.add(proposal)
+    db.commit()
+    db.refresh(proposal)
+    log_action(db, "PUBLISH_CATALOG_SUBJECT", "subject_proposal", proposal.id, current_user.id, f"Sujet catalogue ({target_level}) : {proposal.title}")
+    return proposal
+
+
+@catalog_router.post("/solo", response_model=SubjectProposalOut)
+def submit_solo_student_proposal(
+    payload: ProposalCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    """Permet à un étudiant sans groupe de proposer son propre sujet à l'administration / coordinateur."""
+    score, similar_prop, severity = check_proposal_similarity(payload.title, payload.description, None, db)
+    level = current_user.level if current_user.level in ("Licence", "Master", "Doctorat") else "Licence"
+    proposal = SubjectProposal(
+        group_id=None,
+        proposed_by_id=current_user.id,
+        level=level,
+        is_catalog=False,
+        title=payload.title,
+        description=payload.description,
+        objectives=payload.objectives,
+        technologies=payload.technologies,
+        company_name=payload.company_name,
+        status=ProposalStatus.PROPOSED,
+        normalized_title=normalize_text(payload.title),
+        similarity_flag=(severity != "none"),
+        similar_to_id=similar_prop.id if similar_prop else None,
+        difference_note=payload.difference_note,
+        created_at=datetime.utcnow(),
+    )
+    db.add(proposal)
+    db.flush()
+
+    admins_coords = db.query(User).filter(
+        (User.role == UserRole.ADMIN) | (User.can_assign_groups == True)
+    ).all()
+    for ac in admins_coords:
+        create_notification(
+            db, ac.id, "info",
+            f"Proposition étudiant ({level})",
+            f"{current_user.full_name} a soumis une proposition de sujet : « {proposal.title} »."
+        )
+    db.commit()
+    db.refresh(proposal)
+    log_action(db, "SOLO_PROPOSE_SUBJECT", "subject_proposal", proposal.id, current_user.id, f"Proposition étudiant sans groupe : {proposal.title}")
+    return proposal
+
+
+@catalog_router.get("/solo/mine", response_model=List[SubjectProposalOut])
+def get_my_solo_proposals(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    return db.query(SubjectProposal).filter(
+        SubjectProposal.proposed_by_id == current_user.id,
+        SubjectProposal.group_id.is_(None),
+        SubjectProposal.is_catalog == False,
+    ).order_by(SubjectProposal.created_at.desc()).all()
+
+
+@catalog_router.post("/{proposal_id}/interest", response_model=SubjectInterestOut)
+def express_interest_in_subject(
+    proposal_id: int,
+    payload: SubjectInterestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    proposal = db.query(SubjectProposal).filter(
+        SubjectProposal.id == proposal_id,
+        SubjectProposal.is_catalog == True
+    ).first()
+    if not proposal:
+        raise HTTPException(status_code=404, detail="Sujet catalogue introuvable.")
+
+    existing = db.query(SubjectInterest).filter(
+        SubjectInterest.student_id == current_user.id,
+        SubjectInterest.proposal_id == proposal_id
+    ).first()
+    if existing:
+        existing.message = payload.message or existing.message
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    interest = SubjectInterest(
+        student_id=current_user.id,
+        proposal_id=proposal_id,
+        message=payload.message,
+        created_at=datetime.utcnow()
+    )
+    db.add(interest)
+    create_notification(
+        db,
+        proposal.proposed_by_id,
+        "info",
+        "Vœu étudiant sur votre sujet",
+        f"{current_user.full_name} ({current_user.level}) est intéressé(e) par « {proposal.title} »."
+    )
+    db.commit()
+    db.refresh(interest)
+    return interest
+
+
+@catalog_router.get("/my-interests", response_model=List[SubjectInterestOut])
+def list_my_interests(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    return db.query(SubjectInterest).filter(SubjectInterest.student_id == current_user.id).all()

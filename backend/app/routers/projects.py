@@ -15,14 +15,15 @@ from app.database import get_db
 from app.models import (
     User, UserRole, Project, ProjectStatus, Task, TaskStatus,
     Deliverable, MilestoneType, ReviewStatus, CodeVersion,
-    JournalEntry, Message, GroupMember, StudentGroup,
+    JournalEntry, WeeklyLog, Message, GroupMember, StudentGroup,
     GroupAssignment, AssignmentStatus, Attendance, AttendanceStatus,
     AuditLog, SubjectProposal
 )
 from app.schemas import (
     ProjectOut, TaskCreate, TaskUpdate, TaskOut,
     DeliverableReview, DeliverableOut, CodeVersionCreate, CodeVersionOut,
-    JournalEntryCreate, JournalEntryOut, MessageCreate, MessageOut, QuitusGrant,
+    JournalEntryCreate, JournalEntryOut, WeeklyLogCreate, WeeklyLogComment, WeeklyLogOut,
+    MessageCreate, MessageOut, QuitusGrant,
     StudentGroupOut, SubjectProposalOut, AttendanceOut
 )
 from app.utils.rbac import get_current_user, require_role, verify_project_access
@@ -386,12 +387,14 @@ class StudentGradePayload(BaseModel):
 
 @router.get("/supervisor/student-evaluations")
 def get_supervisor_student_evaluations(
+    level: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role([UserRole.SUPERVISOR]))
 ):
     """
     Permet à l'encadrant de consulter la liste détaillée de tous les étudiants
-    de ses groupes encadrés avec leurs présences, leurs livrables et de leur attribuer une note.
+    de ses groupes encadrés (filtrable par niveau Licence/Master/Doctorat) avec leurs présences,
+    leurs livrables et de leur attribuer une note.
     """
     assignments = db.query(GroupAssignment).filter(
         GroupAssignment.supervisor_id == current_user.id,
@@ -402,6 +405,8 @@ def get_supervisor_student_evaluations(
     for a in assignments:
         group = a.group
         if not group:
+            continue
+        if level and level != "Tous" and (group.level or "Licence") != level:
             continue
 
         project = db.query(Project).filter(Project.group_id == group.id).first()
@@ -429,6 +434,7 @@ def get_supervisor_student_evaluations(
             presents = sum(1 for att in attendances if att.status == AttendanceStatus.PRESENT)
             absents = sum(1 for att in attendances if att.status == AttendanceStatus.ABSENT)
             excused = sum(1 for att in attendances if att.status == AttendanceStatus.JUSTIFIED)
+            late = sum(1 for att in attendances if att.status == AttendanceStatus.LATE)
 
             results.append({
                 "student_id": student.id,
@@ -436,6 +442,9 @@ def get_supervisor_student_evaluations(
                 "student_email": student.email,
                 "cne": student.cne or "CNE N/A",
                 "filiere": student.filiere or group.filiere or "Génie Informatique",
+                "level": student.level or group.level or "Licence",
+                "laboratory": student.laboratory,
+                "thesis_director": student.thesis_director,
                 "group_id": group.id,
                 "group_name": group.name,
                 "academic_year": group.academic_year,
@@ -448,6 +457,7 @@ def get_supervisor_student_evaluations(
                     "present": presents,
                     "absent": absents,
                     "excused": excused,
+                    "late": late,
                     "unexcused": absents
                 },
                 "deliverables": deliverables,
@@ -496,6 +506,7 @@ def get_supervisor_group_workspace(
     code_versions = []
     messages = []
     journal_entries = []
+    weekly_logs = []
     progress_percent = 0
 
     if project:
@@ -506,6 +517,7 @@ def get_supervisor_group_workspace(
             (Message.project_id == project.id) | (Message.group_id == group_id)
         ).order_by(Message.created_at.asc()).all()
         journal_entries = db.query(JournalEntry).filter(JournalEntry.project_id == project.id).order_by(JournalEntry.week_number.desc()).all()
+        weekly_logs = db.query(WeeklyLog).filter(WeeklyLog.project_id == project.id).order_by(WeeklyLog.week_number.asc()).all()
 
         if tasks:
             done_count = sum(1 for t in tasks if t.status == TaskStatus.DONE)
@@ -550,8 +562,180 @@ def get_supervisor_group_workspace(
         "code_versions": [CodeVersionOut.model_validate(cv) for cv in code_versions],
         "messages": [MessageOut.model_validate(m) for m in messages],
         "journal_entries": [JournalEntryOut.model_validate(j) for j in journal_entries],
+        "weekly_logs": [WeeklyLogOut.model_validate(w) for w in weekly_logs],
         "student_attendances": student_attendances
     }
+
+
+# --- JOURNAL DE BORD HEBDOMADAIRE STRUCTURÉ (WeeklyLog) ---
+@router.get("/{project_id}/weekly-logs", response_model=List[WeeklyLogOut])
+def list_weekly_logs(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    verify_project_access(project_id, current_user, db)
+    return db.query(WeeklyLog).filter(
+        WeeklyLog.project_id == project_id
+    ).order_by(WeeklyLog.week_number.asc()).all()
+
+
+@router.post("/{project_id}/weekly-logs", response_model=WeeklyLogOut)
+def upsert_weekly_log(
+    project_id: int,
+    payload: WeeklyLogCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    verify_project_access(project_id, current_user, db)
+    existing = db.query(WeeklyLog).filter(
+        WeeklyLog.project_id == project_id,
+        WeeklyLog.week_number == payload.week_number,
+    ).first()
+
+    if existing:
+        if existing.is_locked:
+            raise HTTPException(status_code=400, detail=f"La semaine {payload.week_number} est verrouillée après échéance et ne peut plus être modifiée.")
+        existing.log_date = payload.log_date
+        existing.done_content = payload.done_content
+        existing.difficulties = payload.difficulties
+        existing.next_steps = payload.next_steps
+        existing.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    entry = WeeklyLog(
+        project_id=project_id,
+        student_id=current_user.id,
+        week_number=payload.week_number,
+        log_date=payload.log_date,
+        done_content=payload.done_content,
+        difficulties=payload.difficulties,
+        next_steps=payload.next_steps,
+        is_locked=False,
+        created_at=datetime.utcnow(),
+        updated_at=datetime.utcnow(),
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
+@router.post("/{project_id}/weekly-logs/{week_number}/attachment", response_model=WeeklyLogOut)
+def upload_weekly_log_attachment(
+    project_id: int,
+    week_number: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    verify_project_access(project_id, current_user, db)
+    log_row = db.query(WeeklyLog).filter(
+        WeeklyLog.project_id == project_id,
+        WeeklyLog.week_number == week_number,
+    ).first()
+    if not log_row:
+        raise HTTPException(status_code=404, detail="Veuillez d'abord enregistrer le contenu de cette semaine.")
+    if log_row.is_locked:
+        raise HTTPException(status_code=400, detail="Semaine verrouillée.")
+
+    allowed_exts = [".pdf", ".jpg", ".jpeg", ".png", ".zip", ".docx"]
+    ext = os.path.splitext((file.filename or "").lower())[1]
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail="Format non autorisé (PDF, JPG, PNG, ZIP, DOCX).")
+
+    filename = f"weekly_p{project_id}_w{week_number}_{current_user.id}{ext}"
+    filepath = os.path.join(settings.ATTACHMENTS_DIR, filename)
+    with open(filepath, "wb") as buf:
+        shutil.copyfileobj(file.file, buf)
+
+    log_row.attachment_path = f"/static/uploads/attachments/{filename}"
+    log_row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(log_row)
+    return log_row
+
+
+@router.post("/{project_id}/weekly-logs/{log_id}/comment", response_model=WeeklyLogOut)
+def comment_weekly_log(
+    project_id: int,
+    log_id: int,
+    payload: WeeklyLogComment,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.SUPERVISOR, UserRole.ADMIN])),
+):
+    verify_project_access(project_id, current_user, db)
+    log_row = db.query(WeeklyLog).filter(WeeklyLog.id == log_id, WeeklyLog.project_id == project_id).first()
+    if not log_row:
+        raise HTTPException(status_code=404, detail="Entrée hebdomadaire introuvable.")
+
+    log_row.supervisor_comment = payload.supervisor_comment
+    log_row.commented_at = datetime.utcnow()
+    create_notification(
+        db, log_row.student_id, "info",
+        f"Commentaire encadrant — Semaine {log_row.week_number}",
+        payload.supervisor_comment[:120]
+    )
+    db.commit()
+    db.refresh(log_row)
+    return log_row
+
+
+@router.post("/{project_id}/weekly-logs/{week_number}/absence-justification", response_model=AttendanceOut)
+def attach_absence_justification_from_week(
+    project_id: int,
+    week_number: int,
+    reason: str = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.STUDENT])),
+):
+    """
+    Permet à l'étudiant de joindre directement un justificatif d'absence (PDF/JPG/PNG <= 5 Mo)
+    depuis la ligne d'une semaine dans son Journal de Bord hebdomadaire.
+    """
+    verify_project_access(project_id, current_user, db)
+    allowed_exts = [".pdf", ".jpg", ".jpeg", ".png"]
+    ext = os.path.splitext((file.filename or "").lower())[1]
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail="Formats autorisés : PDF, JPG, PNG.")
+
+    att = db.query(Attendance).filter(
+        Attendance.student_id == current_user.id,
+        Attendance.week_number == week_number,
+    ).first()
+
+    if not att:
+        att = Attendance(
+            student_id=current_user.id,
+            course_name=f"Séance d'encadrement PFE — Semaine {week_number}",
+            session_date=datetime.utcnow(),
+            week_number=week_number,
+            status=AttendanceStatus.JUSTIFIED,
+            justification_status="attached",
+        )
+        db.add(att)
+        db.flush()
+
+    filename = f"justif_week{week_number}_att{att.id}_{current_user.id}{ext}"
+    filepath = os.path.join(settings.JUSTIFICATIONS_DIR, filename)
+    with open(filepath, "wb") as buf:
+        shutil.copyfileobj(file.file, buf)
+
+    if os.path.getsize(filepath) > 5 * 1024 * 1024:
+        os.remove(filepath)
+        raise HTTPException(status_code=400, detail="Taille maximale autorisée : 5 Mo.")
+
+    att.justification_file = filepath
+    att.justification_reason = reason
+    att.justification_status = "attached"
+    att.status = AttendanceStatus.JUSTIFIED
+    att.submitted_at = datetime.utcnow()
+    db.commit()
+    db.refresh(att)
+    return att
 
 
 @router.post("/supervisor/grade-student/{student_id}")

@@ -37,6 +37,7 @@ export const AdminDashboard: React.FC = () => {
 
   const kpis = metrics?.kpis || {};
   const filiereData = metrics?.pfe_by_filiere || [];
+  const levelData = metrics?.pfe_by_level || [];
   const mentionsData = metrics?.mentions_distribution || [];
 
   const COLORS = ['#0284c7', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'];
@@ -92,6 +93,23 @@ export const AdminDashboard: React.FC = () => {
           <div className="text-[11px] text-slate-400">{kpis.completed_defenses || 0} soutenances achevées</div>
         </div>
       </div>
+
+      {/* Répartition par Niveau Académique */}
+      {levelData.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {levelData.map((item: any) => (
+            <div key={item.name} className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+              <div>
+                <div className="text-xs font-bold text-slate-500 uppercase">Niveau {item.name}</div>
+                <div className="text-xl font-black text-navy-900">{item.value} projet{item.value > 1 ? 's' : ''}</div>
+              </div>
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-royal-50 text-royal-700 border border-royal-200">
+                {item.name}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Analytics Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

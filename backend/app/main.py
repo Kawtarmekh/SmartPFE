@@ -8,16 +8,60 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
-from app.database import engine, Base
+from app.database import engine, Base, ensure_sqlite_columns, SessionLocal
 
 # Import all models to register with Base
 import app.models
+from app.models import LevelRule
 
 # Routers
-from app.routers import auth, users, groups, proposals, projects, defenses, rooms, attendances, admin, notifications
+from app.routers import auth, users, groups, proposals, projects, defenses, rooms, attendances, admin, notifications, profile
 
-# Create database tables
+# Create database tables & migrate existing SQLite columns idempotently
 Base.metadata.create_all(bind=engine)
+ensure_sqlite_columns()
+
+
+def _ensure_default_level_rules():
+    db = SessionLocal()
+    try:
+        if db.query(LevelRule).count() == 0:
+            defaults = [
+                LevelRule(
+                    level="Licence",
+                    min_group_size=2,
+                    max_group_size=3,
+                    allow_solo_derogation=True,
+                    deliverables_label="Fiche de cadrage, Rapport intermédiaire, Mémoire final",
+                    jury_size=3,
+                    defense_duration_minutes=45,
+                ),
+                LevelRule(
+                    level="Master",
+                    min_group_size=1,
+                    max_group_size=1,
+                    allow_solo_derogation=True,
+                    deliverables_label="Fiche de cadrage, Rapport intermédiaire, Mémoire final",
+                    jury_size=3,
+                    defense_duration_minutes=60,
+                ),
+                LevelRule(
+                    level="Doctorat",
+                    min_group_size=1,
+                    max_group_size=1,
+                    allow_solo_derogation=True,
+                    deliverables_label="Rapport d'avancement annuel, Articles scientifiques, Manuscrit de thèse",
+                    jury_size=5,
+                    defense_duration_minutes=90,
+                ),
+            ]
+            db.add_all(defaults)
+            db.commit()
+    finally:
+        db.close()
+
+
+_ensure_default_level_rules()
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -40,9 +84,11 @@ if os.path.exists(settings.UPLOAD_DIR):
 
 # Include Routers
 app.include_router(auth.router, prefix=settings.API_V1_STR)
+app.include_router(profile.router, prefix=settings.API_V1_STR)
 app.include_router(users.router, prefix=settings.API_V1_STR)
 app.include_router(groups.router, prefix=settings.API_V1_STR)
 app.include_router(proposals.router, prefix=settings.API_V1_STR)
+app.include_router(proposals.catalog_router, prefix=settings.API_V1_STR)
 app.include_router(projects.router, prefix=settings.API_V1_STR)
 app.include_router(defenses.router, prefix=settings.API_V1_STR)
 app.include_router(rooms.router, prefix=settings.API_V1_STR)

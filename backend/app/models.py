@@ -34,15 +34,23 @@ class User(Base):
     # Student specific fields
     cne = Column(String(50), nullable=True, index=True)
     filiere = Column(String(100), nullable=True)
-    level = Column(String(50), nullable=True)  # e.g. M2, 5ème année, Licence
+    level = Column(String(50), nullable=True)  # Licence, Master, Doctorat
+    laboratory = Column(String(255), nullable=True)  # Pour Doctorat
+    thesis_director = Column(String(255), nullable=True)  # Pour Doctorat
 
     # Supervisor specific fields
     department = Column(String(100), nullable=True)
     grade = Column(String(100), nullable=True)  # e.g. Professeur, PES, PH, PA
     specialties = Column(String(255), nullable=True)
+    supervised_levels = Column(String(120), default="Licence,Master,Doctorat")
     max_groups = Column(Integer, default=5)
     max_defenses_per_day = Column(Integer, default=6)
     can_assign_groups = Column(Boolean, default=False)
+
+    # Security & session invalidation fields
+    token_version = Column(Integer, default=1, nullable=False)
+    failed_login_attempts = Column(Integer, default=0, nullable=False)
+    locked_until = Column(DateTime, nullable=True)
 
     # Relationships
     group_memberships = relationship("GroupMember", back_populates="student")
@@ -50,6 +58,7 @@ class User(Base):
     messages = relationship("Message", back_populates="sender")
     notifications = relationship("Notification", back_populates="user")
     attendances = relationship("Attendance", back_populates="student")
+    module_records = relationship("StudentModuleRecord", back_populates="student", cascade="all, delete-orphan")
 
 
 class StudentGroup(Base):
@@ -58,6 +67,8 @@ class StudentGroup(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False)
     filiere = Column(String(100), nullable=False)
+    level = Column(String(50), default="Licence", nullable=False)  # Licence, Master, Doctorat
+    solo_derogation = Column(Boolean, default=False)
     academic_year = Column(String(20), default="2025-2026")
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -117,8 +128,10 @@ class SubjectProposal(Base):
     __tablename__ = "subject_proposals"
 
     id = Column(Integer, primary_key=True, index=True)
-    group_id = Column(Integer, ForeignKey("student_groups.id"), nullable=False)
+    group_id = Column(Integer, ForeignKey("student_groups.id"), nullable=True)
     proposed_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    level = Column(String(50), default="Licence", nullable=False)
+    is_catalog = Column(Boolean, default=False)
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     objectives = Column(Text, nullable=True)
@@ -138,6 +151,7 @@ class SubjectProposal(Base):
 
     group = relationship("StudentGroup", back_populates="proposals")
     proposer = relationship("User", foreign_keys=[proposed_by_id])
+    interests = relationship("SubjectInterest", back_populates="proposal", cascade="all, delete-orphan")
 
 
 class ProjectStatus(str, enum.Enum):
@@ -150,6 +164,8 @@ class Project(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     group_id = Column(Integer, ForeignKey("student_groups.id"), unique=True, nullable=False)
+    level = Column(String(50), default="Licence", nullable=False)
+    is_abandoned = Column(Boolean, default=False)
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     objectives = Column(Text, nullable=True)
@@ -171,6 +187,7 @@ class Project(Base):
     deliverables = relationship("Deliverable", back_populates="project", cascade="all, delete-orphan")
     code_versions = relationship("CodeVersion", back_populates="project", cascade="all, delete-orphan")
     journal_entries = relationship("JournalEntry", back_populates="project", cascade="all, delete-orphan")
+    weekly_logs = relationship("WeeklyLog", back_populates="project", cascade="all, delete-orphan")
     messages = relationship("Message", back_populates="project", cascade="all, delete-orphan")
     defense = relationship("DefenseSession", back_populates="project", uselist=False)
     room_requests = relationship("RoomRequest", back_populates="project", cascade="all, delete-orphan")
@@ -339,6 +356,7 @@ class DefenseSession(Base):
     date = Column(String(20), nullable=False)  # YYYY-MM-DD
     start_time = Column(String(10), nullable=False)  # HH:MM
     end_time = Column(String(10), nullable=False)  # HH:MM
+    duration_minutes = Column(Integer, default=60)
     status = Column(Enum(DefenseStatus), default=DefenseStatus.SCHEDULED, nullable=False)
     original_date = Column(String(20), nullable=True)
     postponement_reason = Column(Text, nullable=True)
@@ -349,6 +367,10 @@ class DefenseSession(Base):
     notes_report = Column(Float, nullable=True)
     final_grade = Column(Float, nullable=True)
     mention = Column(String(50), nullable=True)  # Très Bien, Bien, Assez Bien, Passable, Ajourné
+    supervisor_comments = Column(Text, nullable=True)
+    jury_comments = Column(Text, nullable=True)
+    grades_published = Column(Boolean, default=False)
+    published_at = Column(DateTime, nullable=True)
     pv_generated = Column(Boolean, default=False)
     pv_path = Column(String(500), nullable=True)
 
@@ -388,6 +410,7 @@ class AttendanceStatus(str, enum.Enum):
     ABSENT = "absent"
     JUSTIFIED = "justified"
     PRESENT = "present"
+    LATE = "late"
 
 class Attendance(Base):
     __tablename__ = "attendances"
@@ -396,10 +419,11 @@ class Attendance(Base):
     student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     course_name = Column(String(255), nullable=False)
     session_date = Column(DateTime, nullable=False)
+    week_number = Column(Integer, nullable=True)
     status = Column(Enum(AttendanceStatus), default=AttendanceStatus.ABSENT, nullable=False)
     justification_file = Column(String(500), nullable=True)
     justification_reason = Column(Text, nullable=True)
-    justification_status = Column(String(50), default="none")  # none, pending, approved, rejected
+    justification_status = Column(String(50), default="none")  # none, attached
     submitted_at = Column(DateTime, nullable=True)
 
     student = relationship("User", back_populates="attendances")
@@ -448,3 +472,95 @@ class AuditLog(Base):
     target_id = Column(Integer, nullable=True)
     details = Column(Text, nullable=True)
     timestamp = Column(DateTime, default=datetime.utcnow)
+
+
+class LevelRule(Base):
+    """Règles académiques paramétrables par niveau (Licence, Master, Doctorat)."""
+    __tablename__ = "level_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    level = Column(String(50), unique=True, nullable=False)  # Licence, Master, Doctorat
+    min_group_size = Column(Integer, default=2, nullable=False)
+    max_group_size = Column(Integer, default=3, nullable=False)
+    allow_solo_derogation = Column(Boolean, default=True)
+    deliverables_label = Column(String(255), default="Fiche de cadrage, Rapport intermédiaire, Mémoire final")
+    jury_size = Column(Integer, default=3)
+    defense_duration_minutes = Column(Integer, default=60)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PasswordResetToken(Base):
+    """Jetons de réinitialisation de mot de passe (hachage SHA-256, usage unique)."""
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User")
+
+
+class WeeklyLog(Base):
+    """Journal de bord hebdomadaire structuré par semaine (S1..Sn)."""
+    __tablename__ = "weekly_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    week_number = Column(Integer, nullable=False)
+    log_date = Column(String(20), nullable=False)  # YYYY-MM-DD
+    done_content = Column(Text, nullable=False)
+    difficulties = Column(Text, nullable=True)
+    next_steps = Column(Text, nullable=True)
+    attachment_path = Column(String(500), nullable=True)
+    supervisor_comment = Column(Text, nullable=True)
+    commented_at = Column(DateTime, nullable=True)
+    is_locked = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    project = relationship("Project", back_populates="weekly_logs")
+    student = relationship("User", foreign_keys=[student_id])
+
+    __table_args__ = (
+        UniqueConstraint('project_id', 'week_number', name='uq_project_week_log'),
+    )
+
+
+class StudentModuleRecord(Base):
+    """Dossier académique en lecture seule (notes de modules et taux de présence par module)."""
+    __tablename__ = "student_module_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    module_code = Column(String(40), nullable=False)
+    module_name = Column(String(200), nullable=False)
+    semester = Column(String(30), nullable=False)  # e.g. S5, S6, M1, M2, D1
+    grade = Column(Float, nullable=False)
+    total_sessions = Column(Integer, default=20, nullable=False)
+    present_count = Column(Integer, default=18, nullable=False)
+    absent_count = Column(Integer, default=2, nullable=False)
+
+    student = relationship("User", back_populates="module_records")
+
+
+class SubjectInterest(Base):
+    """Marque d'intérêt d'un étudiant sans groupe envers un sujet du catalogue."""
+    __tablename__ = "subject_interests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    proposal_id = Column(Integer, ForeignKey("subject_proposals.id"), nullable=False)
+    message = Column(Text, nullable=True)
+    status = Column(String(40), default="pending")  # pending, reviewed
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    student = relationship("User")
+    proposal = relationship("SubjectProposal", back_populates="interests")
+
+    __table_args__ = (
+        UniqueConstraint('student_id', 'proposal_id', name='uq_student_proposal_interest'),
+    )

@@ -10,10 +10,13 @@ import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
-// Public Pages
+// Public & Shared Pages
 import { LandingPage } from './pages/public/LandingPage';
 import { LoginPage } from './pages/public/LoginPage';
 import { RegisterPage } from './pages/public/RegisterPage';
+import { ForgotPasswordPage } from './pages/public/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/public/ResetPasswordPage';
+import { ProfilePage } from './pages/public/ProfilePage';
 
 // Student Pages
 import { StudentDashboard } from './pages/student/StudentDashboard';
@@ -43,6 +46,7 @@ import { GroupAssignmentPage } from './pages/admin/GroupAssignmentPage';
 import { SchedulePlannerPage } from './pages/admin/SchedulePlannerPage';
 import { RoomsManagementPage } from './pages/admin/RoomsManagementPage';
 import { AlertsAuditPage } from './pages/admin/AlertsAuditPage';
+import { AdminLevelRulesPage } from './pages/admin/AdminLevelRulesPage';
 
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
@@ -69,6 +73,11 @@ export const App: React.FC = () => {
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+            {/* Profile (All authenticated roles) */}
+            <Route path="/profile" element={<ProtectedRoute allowedRoles={['student', 'supervisor', 'admin']}><ProfilePage /></ProtectedRoute>} />
 
             {/* Student */}
             <Route path="/student" element={<ProtectedRoute allowedRoles={['student']}><StudentDashboard /></ProtectedRoute>} />
@@ -94,7 +103,8 @@ export const App: React.FC = () => {
             {/* Admin */}
             <Route path="/admin" element={<ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/pending-accounts" element={<ProtectedRoute allowedRoles={['admin']}><PendingAccountsPage /></ProtectedRoute>} />
-            <Route path="/admin/groups" element={<ProtectedRoute allowedRoles={['admin']}><GroupAssignmentPage /></ProtectedRoute>} />
+            <Route path="/admin/groups" element={<ProtectedRoute allowedRoles={['admin', 'supervisor']}><GroupAssignmentPage /></ProtectedRoute>} />
+            <Route path="/admin/level-rules" element={<ProtectedRoute allowedRoles={['admin']}><AdminLevelRulesPage /></ProtectedRoute>} />
             <Route path="/admin/schedule" element={<ProtectedRoute allowedRoles={['admin']}><SchedulePlannerPage /></ProtectedRoute>} />
             <Route path="/admin/rooms" element={<ProtectedRoute allowedRoles={['admin']}><RoomsManagementPage /></ProtectedRoute>} />
             <Route path="/admin/alerts-audit" element={<ProtectedRoute allowedRoles={['admin']}><AlertsAuditPage /></ProtectedRoute>} />

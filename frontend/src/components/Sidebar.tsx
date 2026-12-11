@@ -1,10 +1,10 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   LayoutDashboard, Users, FolderGit2, FileText, CheckSquare,
   Calendar, Box, Clock, UserCheck, ShieldAlert, DoorOpen, Award,
-  Sparkles, Layers
+  Sparkles, Layers, UserCog, Sliders, GraduationCap
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -14,34 +14,52 @@ export const Sidebar: React.FC = () => {
   const studentLinks = [
     { to: '/student', label: 'Tableau de bord', icon: LayoutDashboard },
     { to: '/student/group', label: 'Mon Groupe', icon: Users },
-    { to: '/student/project', label: 'Mon Projet & Messages', icon: FolderGit2 },
+    { to: '/student/project', label: 'Mon Projet & Journal', icon: FolderGit2 },
     { to: '/student/deliverables', label: 'Livrables (3 jalons)', icon: FileText },
     { to: '/student/tasks', label: 'Tâches Kanban', icon: CheckSquare },
-    { to: '/student/defense', label: 'Ma Soutenance', icon: Calendar },
+    { to: '/student/defense', label: 'Ma Soutenance & Notes', icon: Calendar },
     { to: '/student/room-3d', label: 'Salle 3D (Soutenance)', icon: Box },
-    { to: '/student/attendances', label: 'Mes Absences & Justifs', icon: Clock },
+    { to: '/student/attendances', label: 'Absences & Dossier', icon: Clock },
+    { to: '/profile', label: 'Mon Profil & Sécurité', icon: UserCog },
+  ];
+
+  const allowedLevels = (user.supervised_levels || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const supervisorLevelMenus = [
+    ...(allowedLevels.includes('Licence') ? [{ to: '/supervisor/groups?level=Licence', label: '↳ Niveau Licence', icon: GraduationCap }] : []),
+    ...(allowedLevels.includes('Master') ? [{ to: '/supervisor/groups?level=Master', label: '↳ Niveau Master', icon: GraduationCap }] : []),
+    ...(allowedLevels.includes('Doctorat') ? [{ to: '/supervisor/groups?level=Doctorat', label: '↳ Niveau Doctorat', icon: GraduationCap }] : []),
+    ...(allowedLevels.length > 0 ? [{ to: '/supervisor/groups?level=Tous', label: '↳ Tous les niveaux', icon: Users }] : []),
   ];
 
   const supervisorLinks = [
     { to: '/supervisor', label: 'Tableau de bord', icon: LayoutDashboard },
-    { to: '/supervisor/groups', label: 'Mes Groupes & Suivi', icon: Users },
-    { to: '/supervisor/proposals', label: 'Sujets & Similarités (R10)', icon: Layers },
+    ...supervisorLevelMenus,
+    { to: '/supervisor/proposals', label: 'Sujets & Catalogue (R10)', icon: Layers },
     { to: '/supervisor/deliverables', label: 'Livrables & Quitus', icon: FileText },
-    { to: '/supervisor/student-evaluations', label: 'Notation & Évaluation PFE', icon: Award },
-    { to: '/supervisor/attendances', label: 'Assiduité & Absences', icon: Clock },
+    { to: '/supervisor/student-evaluations', label: 'Notation & Dossiers', icon: Award },
+    { to: '/supervisor/attendances', label: 'Suivi & Justificatifs', icon: Clock },
     { to: '/supervisor/defenses', label: 'Soutenances & Jurys', icon: Calendar },
-    { to: '/supervisor/room-requests', label: 'Demandes de salles', icon: DoorOpen },
+    { to: '/supervisor/room-requests', label: 'Réservation de Salles', icon: DoorOpen },
+    ...(user.can_assign_groups ? [{ to: '/admin/groups', label: 'Coordination Groupes', icon: Users }] : []),
+    { to: '/profile', label: 'Mon Profil & Sécurité', icon: UserCog },
   ];
 
   const adminLinks = [
     { to: '/admin', label: 'Tableau de bord', icon: LayoutDashboard },
     { to: '/admin/pending-accounts', label: 'Comptes en attente', icon: UserCheck },
     { to: '/admin/groups', label: 'Groupes & Affectations', icon: Users },
+    { to: '/admin/level-rules', label: 'Règles par Niveau (L/M/D)', icon: Sliders },
     { to: '/admin/schedule', label: 'Planification Soutenances', icon: Calendar },
     { to: '/admin/rooms', label: 'Gestion des Salles', icon: DoorOpen },
     { to: '/admin/alerts-audit', label: 'Alertes & Audit Légal', icon: ShieldAlert },
+    { to: '/profile', label: 'Mon Profil & Sécurité', icon: UserCog },
   ];
 
+  const location = useLocation();
   let links = studentLinks;
   if (user.role === 'supervisor') links = supervisorLinks;
   if (user.role === 'admin') links = adminLinks;
@@ -56,18 +74,21 @@ export const Sidebar: React.FC = () => {
 
         {links.map((item) => {
           const Icon = item.icon;
+          const hasQuery = item.to.includes('?');
+          const activeQuery = hasQuery && `${location.pathname}${location.search}` === item.to;
           return (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.to === '/student' || item.to === '/supervisor' || item.to === '/admin'}
-              className={({ isActive }) =>
-                `flex items-center space-x-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition ${
-                  isActive
+              className={({ isActive }) => {
+                const selected = hasQuery ? activeQuery : isActive;
+                return `flex items-center space-x-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition ${
+                  selected
                     ? 'bg-gradient-to-r from-royal-600 to-azure-600 text-white shadow-lg shadow-royal-600/30'
                     : 'text-slate-300 hover:text-white hover:bg-navy-900/90'
-                }`
-              }
+                }`;
+              }}
             >
               <Icon className="w-4 h-4 shrink-0 text-azure-400" />
               <span>{item.label}</span>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { groupsApi, proposalsApi } from '../../services/api';
 import { StudentGroup, SubjectProposal } from '../../types';
 import { Users, BookOpen, Plus, MessageSquare, AlertCircle, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { UnassignedStudentPortal } from '../../components/UnassignedStudentPortal';
 
 export const MyGroupPage: React.FC = () => {
   const [group, setGroup] = useState<StudentGroup | null>(null);
@@ -78,13 +79,7 @@ export const MyGroupPage: React.FC = () => {
   }
 
   if (!group) {
-    return (
-      <div className="p-6 max-w-4xl mx-auto">
-        <div className="bg-white p-8 rounded-3xl border border-slate-200 text-center text-slate-600">
-          Vous n'avez pas encore de groupe affecté.
-        </div>
-      </div>
-    );
+    return <UnassignedStudentPortal />;
   }
 
   const supervisor = group.assignments?.find(a => a.status === 'active')?.supervisor;
@@ -94,11 +89,19 @@ export const MyGroupPage: React.FC = () => {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">
             <span>{group.name}</span>
+            <span className="text-xs bg-royal-100 text-royal-700 font-semibold px-2.5 py-0.5 rounded-full border border-royal-200">
+              {group.level || 'Licence'}
+            </span>
             <span className="text-xs bg-primary-100 text-primary-700 font-semibold px-2.5 py-0.5 rounded-full border border-primary-200">
               {group.filiere}
             </span>
+            {group.solo_derogation && (
+              <span className="text-xs bg-amber-100 text-amber-800 font-semibold px-2.5 py-0.5 rounded-full border border-amber-200">
+                Dérogation Solo
+              </span>
+            )}
           </h1>
           <p className="text-xs text-slate-500 mt-1">Espace privé du groupe · Année académique {group.academic_year}</p>
         </div>
@@ -127,7 +130,7 @@ export const MyGroupPage: React.FC = () => {
         <div className="md:col-span-2 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center space-x-2 text-sm font-bold text-slate-900">
             <Users className="w-4 h-4 text-primary-600" />
-            <span>Membres du binôme / trinôme ({group.members.length})</span>
+            <span>{group.members.length === 1 ? 'Étudiant individuel (1)' : `Membres du binôme / trinôme (${group.members.length})`}</span>
           </div>
 
           <div className="divide-y divide-slate-100">

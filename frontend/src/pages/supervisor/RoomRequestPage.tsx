@@ -1,19 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { defensesApi, groupsApi, roomsApi } from '../../services/api';
-import { StudentGroup, RoomRequest, Room } from '../../types';
-import { DoorOpen, Calendar, Clock, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
+import { StudentGroup, RoomRequest, Room, OccupiedSlot } from '../../types';
+import { DoorOpen, Calendar, Clock, CheckCircle2, AlertCircle, Lock } from 'lucide-react';
+
+const CANDIDATE_SLOTS = ['08:30', '09:00', '09:30', '10:00', '11:00', '13:30', '14:00', '15:00', '16:00'];
+
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function addMinutes(hhmm: string, duration: number): string {
+  const total = toMinutes(hhmm) + duration;
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 export const RoomRequestPage: React.FC = () => {
   const [groups, setGroups] = useState<StudentGroup[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [requests, setRequests] = useState<RoomRequest[]>([]);
+  const [occupiedSlots, setOccupiedSlots] = useState<OccupiedSlot[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Form
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
-  const [date, setDate] = useState('');
-  const [startTime, setStartTime] = useState('10:00');
-  const [duration, setDuration] = useState(60);
+  const [date, setDate] = useState('2026-06-25');
+  const [startTime, setStartTime] = useState('11:00');
+  const [duration, setDuration] = useState(120);
   const [preferredRoomId, setPreferredRoomId] = useState<number | null>(null);
   const [needsProj, setNeedsProj] = useState(true);
   const [needsVideo, setNeedsVideo] = useState(false);
@@ -30,10 +45,11 @@ export const RoomRequestPage: React.FC = () => {
         roomsApi.getAll(),
         defensesApi.getRoomRequests(),
       ]);
-      setGroups(gRes.data);
-      if (gRes.data.length > 0) setSelectedGroupId(gRes.data[0].id);
-      setRooms(rRes.data);
-      setRequests(reqRes.data);
+      setGroups(gRes.data || []);
+      if (gRes.data?.length > 0) setSelectedGroupId(gRes.data[0].id);
+      setRooms(rRes.data || []);
+      if (rRes.data?.length > 0) setPreferredRoomId(rRes.data[0].id);
+      setRequests(reqRes.data || []);
     } catch (e) {
       console.error(e);
     } finally {
@@ -45,15 +61,50 @@ export const RoomRequestPage: React.FC = () => {
     loadData();
   }, []);
 
+  useEffect(() => {
+    if (!preferredRoomId || !date) {
+      setOccupiedSlots([]);
+      return;
+    }
+    defensesApi
+      .getOccupiedSlots(preferredRoomId, date)
+      .then((res) => setOccupiedSlots(res.data || []))
+      .catch(() => setOccupiedSlots([]));
+  }, [preferredRoomId, date]);
+
+  const checkSlotConflict = (candidateStart: string, durationMins: number): OccupiedSlot | null => {
+    const startA = toMinutes(candidateStart);
+    const endA = startA + durationMins;
+    for (const slot of occupiedSlots) {
+      const startB = toMinutes(slot.start_time);
+      const endB = toMinutes(slot.end_time);
+      if (startA < endB && endA > startB) {
+        return slot;
+      }
+    }
+    return null;
+  };
+
+  const selectedSlotConflict = checkSlotConflict(startTime, Number(duration));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedGroupId) return;
     setSubmitting(true);
     setStatusMsg(null);
 
-    const group = groups.find(g => g.id === selectedGroupId);
+    const group = groups.find((g) => g.id === selectedGroupId);
     if (!group || !group.project_id) {
-      setStatusMsg({ type: 'error', text: "Le groupe sélectionné n'a pas encore de projet avec Quitus accordé." });
+      setStatusMsg({ type: 'error', text: "Le groupe sélectionné n'a pas encore de projet validé." });
+      setSubmitting(false);
+      return;
+    }
+
+    if (preferredRoomId && selectedSlotConflict) {
+      setStatusMsg({
+        type: 'error',
+        text: `Ce créneau est déjà réservé (${selectedSlotConflict.start_time} - ${selectedSlotConflict.end_time}) par un autre professeur.`,
+      });
       setSubmitting(false);
       return;
     }
@@ -74,10 +125,14 @@ export const RoomRequestPage: React.FC = () => {
       setRequests([res.data, ...requests]);
       setStatusMsg({ type: 'success', text: "Demande de salle transmise à l'administrateur avec succès." });
       setComments('');
+      if (preferredRoomId && date) {
+        const occ = await defensesApi.getOccupiedSlots(preferredRoomId, date);
+        setOccupiedSlots(occ.data || []);
+      }
     } catch (err: any) {
       setStatusMsg({
         type: 'error',
-        text: err.response?.data?.detail || "Erreur lors de la demande. Assurez-vous que le Quitus est accordé (R7)."
+        text: err.response?.data?.detail || "Erreur lors de la demande de salle.",
       });
     } finally {
       setSubmitting(false);
@@ -97,15 +152,23 @@ export const RoomRequestPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Demandes de Salles de Soutenance</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Phase 6 : Réservation de salle et d'équipements pour les projets validés avec Quitus
+          Système anti-conflit en temps réel : les créneaux déjà réservés sur une même salle et date sont automatiquement grisés et bloqués
         </p>
       </div>
 
       {statusMsg && (
-        <div className={`p-4 rounded-2xl text-xs flex items-center space-x-2.5 ${
-          statusMsg.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'
-        }`}>
-          {statusMsg.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+        <div
+          className={`p-4 rounded-2xl text-xs flex items-center space-x-2.5 ${
+            statusMsg.type === 'success'
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : 'bg-red-50 text-red-700 border border-red-200'
+          }`}
+        >
+          {statusMsg.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
           <span>{statusMsg.text}</span>
         </div>
       )}
@@ -124,65 +187,109 @@ export const RoomRequestPage: React.FC = () => {
               <select
                 value={selectedGroupId || ''}
                 onChange={(e) => setSelectedGroupId(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
               >
                 {groups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name} ({g.filiere})</option>
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.level || 'Licence'} · {g.filiere})
+                  </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Date souhaitée *</label>
-              <input
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
-              />
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Salle souhaitée *</label>
+              <select
+                value={preferredRoomId || ''}
+                onChange={(e) => setPreferredRoomId(e.target.value ? Number(e.target.value) : null)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+              >
+                <option value="">Indifférent (Attribution automatique)</option>
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} (Capacité : {r.capacity})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Créneau horaire *</label>
-                <select
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white"
-                >
-                  <option value="08:30">08:30</option>
-                  <option value="09:30">09:30</option>
-                  <option value="10:30">10:30</option>
-                  <option value="11:30">11:30</option>
-                  <option value="14:00">14:00</option>
-                  <option value="15:00">15:00</option>
-                  <option value="16:00">16:00</option>
-                </select>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Date souhaitée *</label>
+                <input
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Durée (minutes)</label>
-                <input
-                  type="number"
+                <select
                   value={duration}
                   onChange={(e) => setDuration(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                />
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                >
+                  <option value={60}>60 min</option>
+                  <option value={90}>90 min</option>
+                  <option value={120}>120 min (2h)</option>
+                </select>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Salle préférée</label>
-              <select
-                value={preferredRoomId || ''}
-                onChange={(e) => setPreferredRoomId(e.target.value ? Number(e.target.value) : null)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white"
-              >
-                <option value="">Indifférent (Selon disponibilité)</option>
-                {rooms.map((r) => (
-                  <option key={r.id} value={r.id}>{r.name} (Capacité: {r.capacity})</option>
-                ))}
-              </select>
+            {/* Occupied slots visual indicator & picker */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Disponibilité des créneaux ({duration} min) *</span>
+                <span className="text-[10px] text-slate-400">Fin : {addMinutes(startTime, duration)}</span>
+              </div>
+
+              {occupiedSlots.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1">
+                    <Lock className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Créneaux déjà réservés sur cette salle :</span>
+                  </div>
+                  {occupiedSlots.map((os, i) => (
+                    <div key={i} className="text-[11px]">
+                      • <strong>{os.start_time} – {os.end_time}</strong> ({os.label})
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2">
+                {CANDIDATE_SLOTS.map((slot) => {
+                  const conflict = preferredRoomId ? checkSlotConflict(slot, Number(duration)) : null;
+                  const isSelected = startTime === slot;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={Boolean(conflict)}
+                      title={conflict ? `Réservée par un autre professeur (${conflict.start_time}-${conflict.end_time})` : `Disponible ${slot}-${addMinutes(slot, duration)}`}
+                      onClick={() => setStartTime(slot)}
+                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center ${
+                        conflict
+                          ? 'bg-slate-200 text-slate-400 border-slate-300 cursor-not-allowed line-through opacity-70'
+                          : isSelected
+                          ? 'bg-royal-600 text-white border-royal-600 shadow'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-royal-400'
+                      }`}
+                    >
+                      <span>{slot}</span>
+                      {conflict && <span className="text-[9px] no-underline font-semibold text-slate-500">Réservée</span>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedSlotConflict && (
+                <p className="text-[11px] font-bold text-red-600">
+                  Ce créneau ({startTime} - {addMinutes(startTime, duration)}) est déjà réservé par un autre professeur. Veuillez sélectionner un autre horaire disponible.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5 pt-1">
@@ -210,13 +317,13 @@ export const RoomRequestPage: React.FC = () => {
                 value={comments}
                 onChange={(e) => setComments(e.target.value)}
                 placeholder="Disponibilité spécifique, invités extérieurs..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
               />
             </div>
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || Boolean(preferredRoomId && selectedSlotConflict)}
               className="w-full py-2.5 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-xs shadow-md shadow-primary-600/20 transition disabled:opacity-50"
             >
               {submitting ? 'Envoi...' : 'Transmettre la demande'}
@@ -260,14 +367,12 @@ export const RoomRequestPage: React.FC = () => {
                   </div>
 
                   <div className="text-xs text-slate-600 flex items-center gap-4">
-                    <span>Date souhaitée : <b className="text-slate-800">{req.date}</b></span>
-                    <span>Horaire : <b className="text-slate-800">{req.start_time}</b> ({req.duration_minutes} min)</span>
+                    <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> <b>{req.date}</b></span>
+                    <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> <b>{req.start_time} – {addMinutes(req.start_time, req.duration_minutes)}</b> ({req.duration_minutes} min)</span>
                   </div>
 
                   {req.preferred_room && (
-                    <div className="text-xs text-slate-500">
-                      Salle demandée : {req.preferred_room.name}
-                    </div>
+                    <div className="text-xs text-slate-500">Salle demandée : {req.preferred_room.name}</div>
                   )}
 
                   {req.rejection_reason && (

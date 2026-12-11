@@ -8,7 +8,10 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import User, UserRole, AccountStatus, StudentGroup, GroupMember, Project
+from app.models import (
+    User, UserRole, AccountStatus, StudentGroup, GroupMember, GroupAssignment,
+    AssignmentStatus, Project, DefenseSession, JuryMember
+)
 from app.utils.security import decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
@@ -41,6 +44,14 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Utilisateur non trouvé.",
+        )
+
+    token_version = payload.get("tv")
+    if token_version is not None and int(token_version) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session révoquée. Veuillez vous reconnecter.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     
     if user.account_status == AccountStatus.PENDING:
@@ -105,3 +116,39 @@ def verify_project_access(project_id: int, current_user: User, db: Session) -> P
     
     verify_student_group_access(project.group_id, current_user, db)
     return project
+
+
+def verify_dossier_access(student_id: int, current_user: User, db: Session) -> bool:
+    """
+    Contrôle d'accès confidentiel au dossier académique & justificatifs :
+    autorisé uniquement pour l'étudiant concerné, son encadrant, un membre de son jury ou l'admin.
+    """
+    if current_user.role == UserRole.ADMIN:
+        return True
+    if current_user.role == UserRole.STUDENT:
+        if current_user.id != student_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès confidentiel : vous ne pouvez consulter que votre propre dossier.")
+        return True
+    if current_user.role == UserRole.SUPERVISOR:
+        membership = db.query(GroupMember).filter(GroupMember.student_id == student_id).first()
+        if membership:
+            is_supervisor = db.query(GroupAssignment).filter(
+                GroupAssignment.group_id == membership.group_id,
+                GroupAssignment.supervisor_id == current_user.id,
+                GroupAssignment.status == AssignmentStatus.ACTIVE,
+            ).first()
+            if is_supervisor:
+                return True
+            project = db.query(Project).filter(Project.group_id == membership.group_id).first()
+            if project and project.defense:
+                is_jury = db.query(JuryMember).filter(
+                    JuryMember.defense_id == project.defense.id,
+                    JuryMember.professor_id == current_user.id,
+                ).first()
+                if is_jury:
+                    return True
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès confidentiel refusé : réservé à l'encadrant, au jury assigné ou à l'administration."
+        )
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès refusé.")

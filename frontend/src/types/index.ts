@@ -1,6 +1,7 @@
 export type UserRole = 'student' | 'supervisor' | 'admin';
 export type AccountStatus = 'pending' | 'active' | 'disabled';
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type AcademicLevel = 'Licence' | 'Master' | 'Doctorat';
 
 export interface User {
   id: number;
@@ -13,9 +14,12 @@ export interface User {
   cne?: string | null;
   filiere?: string | null;
   level?: string | null;
+  laboratory?: string | null;
+  thesis_director?: string | null;
   department?: string | null;
   grade?: string | null;
   specialties?: string | null;
+  supervised_levels?: string | null;
   max_groups?: number;
   max_defenses_per_day?: number;
   can_assign_groups?: boolean;
@@ -51,6 +55,8 @@ export interface StudentGroup {
   id: number;
   name: string;
   filiere: string;
+  level?: string;
+  solo_derogation?: boolean;
   academic_year: string;
   created_by_id?: number | null;
   created_at: string;
@@ -62,9 +68,11 @@ export interface StudentGroup {
 
 export interface SubjectProposal {
   id: number;
-  group_id: number;
+  group_id?: number | null;
   proposed_by_id: number;
   proposer?: User;
+  level?: string;
+  is_catalog?: boolean;
   title: string;
   description: string;
   objectives?: string | null;
@@ -81,6 +89,8 @@ export interface SubjectProposal {
 export interface Project {
   id: number;
   group_id: number;
+  level?: string;
+  is_abandoned?: boolean;
   title: string;
   description: string;
   objectives?: string | null;
@@ -177,6 +187,7 @@ export interface DefenseSession {
   date: string;
   start_time: string;
   end_time: string;
+  duration_minutes?: number;
   status: 'scheduled' | 'completed' | 'cancelled' | 'postponed';
   original_date?: string | null;
   postponement_reason?: string | null;
@@ -185,6 +196,10 @@ export interface DefenseSession {
   notes_report?: number | null;
   final_grade?: number | null;
   mention?: string | null;
+  supervisor_comments?: string | null;
+  jury_comments?: string | null;
+  grades_published?: boolean;
+  published_at?: string | null;
   pv_number?: string | null;
   pv_generated: boolean;
   pv_path?: string | null;
@@ -192,6 +207,67 @@ export interface DefenseSession {
   room?: Room;
   jury_members: JuryMember[];
   project?: Project;
+}
+
+export interface OccupiedSlot {
+  start_time: string;
+  end_time: string;
+  source: string;
+  label: string;
+  status?: string;
+}
+
+export interface WeeklyLog {
+  id: number;
+  project_id: number;
+  student_id: number;
+  week_number: number;
+  log_date: string;
+  done_content: string;
+  difficulties?: string | null;
+  next_steps?: string | null;
+  attachment_path?: string | null;
+  supervisor_comment?: string | null;
+  commented_at?: string | null;
+  is_locked: boolean;
+  created_at: string;
+  updated_at: string;
+  student?: User;
+}
+
+export interface StudentModuleRecord {
+  id: number;
+  module_code: string;
+  module_name: string;
+  semester: string;
+  grade: number;
+  total_sessions: number;
+  present_count: number;
+  absent_count: number;
+  attendance_rate: number;
+}
+
+export interface AcademicDossier {
+  student: User;
+  filiere?: string | null;
+  level?: string | null;
+  project_title?: string | null;
+  modules: StudentModuleRecord[];
+  overall_average?: number | null;
+  global_module_attendance_rate: number;
+  pfe_sessions: Attendance[];
+}
+
+export interface LevelRule {
+  id: number;
+  level: string;
+  min_group_size: number;
+  max_group_size: number;
+  allow_solo_derogation: boolean;
+  deliverables_label: string;
+  jury_size: number;
+  defense_duration_minutes: number;
+  updated_at: string;
 }
 
 export interface RoomRequest {
@@ -219,7 +295,8 @@ export interface Attendance {
   student_id: number;
   course_name: string;
   session_date: string;
-  status: 'absent' | 'justified' | 'present';
+  week_number?: number | null;
+  status: 'absent' | 'justified' | 'present' | 'late';
   justification_file?: string | null;
   justification_reason?: string | null;
   justification_status: string;

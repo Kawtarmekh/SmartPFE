@@ -1,25 +1,32 @@
 """
-Module Assiduité & Justificatifs (préfixe /api/attendances).
-Assure la confidentialité stricte des absences (R13), le dépôt de certificats médicaux <= 5 Mo
-par les étudiants, et le pointage + alerte (>= 3 absences) côté encadrant.
+Module Assiduité, Justificatifs & Dossier Académique (préfixe /api/attendances).
+Assure la confidentialité stricte des absences et du dossier académique (étudiant, encadrant, jury, admin),
+le dépôt direct de justificatifs (PDF, JPG ou PNG <= 5 Mo) sans validation/rejet enseignant ni alertes de seuil,
+et l'exposition du dossier académique en lecture seule pour aider à la notation finale.
 """
 import os
 import shutil
+import uuid
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import (
     Attendance, AttendanceStatus, User, UserRole,
-    GroupMember, GroupAssignment, AssignmentStatus
+    GroupMember, GroupAssignment, AssignmentStatus,
+    StudentModuleRecord, Project
 )
-from app.schemas import AttendanceOut, AttendanceMarkRequest, JustificationReviewRequest
-from app.utils.rbac import get_current_user, require_role
+from app.schemas import (
+    AttendanceOut, AttendanceMarkRequest, JustificationReviewRequest,
+    AcademicDossierOut, StudentModuleRecordOut, UserOut
+)
+from app.utils.rbac import get_current_user, require_role, verify_dossier_access
 from app.config import settings
 from app.services.audit_service import log_action, create_notification
 
-router = APIRouter(prefix="/attendances", tags=["Assiduité & Justificatifs"])
+router = APIRouter(prefix="/attendances", tags=["Assiduité, Justificatifs & Dossier Académique"])
 
 @router.get("/my-records", response_model=List[AttendanceOut])
 def get_my_attendances(
@@ -73,13 +80,107 @@ def upload_justification(
 
     attendance.justification_file = filepath
     attendance.justification_reason = reason
-    attendance.justification_status = "pending"
+    attendance.justification_status = "attached"
+    attendance.status = AttendanceStatus.JUSTIFIED
     attendance.submitted_at = datetime.utcnow()
     db.commit()
     db.refresh(attendance)
 
-    log_action(db, "UPLOAD_JUSTIFICATION", "attendance", attendance.id, current_user.id, f"Justificatif pour absence #{attendance.id}")
+    # Notifier simplement l'encadrant qu'un justificatif a été rattaché (aucune étape accept/refus requise)
+    gm = db.query(GroupMember).filter(GroupMember.student_id == current_user.id).first()
+    if gm:
+        assign = db.query(GroupAssignment).filter(
+            GroupAssignment.group_id == gm.group_id,
+            GroupAssignment.status == AssignmentStatus.ACTIVE,
+        ).first()
+        if assign:
+            create_notification(
+                db,
+                assign.supervisor_id,
+                "info",
+                "Justificatif déposé",
+                f"{current_user.full_name} a joint un justificatif pour la séance « {attendance.course_name} »."
+            )
+            db.commit()
+
+    log_action(db, "UPLOAD_JUSTIFICATION", "attendance", attendance.id, current_user.id, f"Justificatif rattaché à l'absence #{attendance.id}")
     return attendance
+
+
+@router.get("/justification-file/{attendance_id}")
+def download_justification_file(
+    attendance_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    att = db.query(Attendance).filter(Attendance.id == attendance_id).first()
+    if not att or not att.justification_file:
+        raise HTTPException(status_code=404, detail="Justificatif introuvable.")
+    verify_dossier_access(att.student_id, current_user, db)
+    if not os.path.exists(att.justification_file):
+        raise HTTPException(status_code=404, detail="Fichier justificatif absent sur le serveur.")
+    return FileResponse(att.justification_file, filename=os.path.basename(att.justification_file))
+
+
+@router.get("/dossier/{student_id}", response_model=AcademicDossierOut)
+def get_student_academic_dossier(
+    student_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Dossier académique complet en lecture seule (accessible à l'étudiant, son encadrant, son jury et l'admin) :
+    - Tous les modules avec notes et taux de présence par module
+    - Séances d'encadrement PFE (Présent, Absent, En retard) et justificatifs joints
+    """
+    verify_dossier_access(student_id, current_user, db)
+
+    student = db.query(User).filter(User.id == student_id, User.role == UserRole.STUDENT).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Étudiant introuvable.")
+
+    gm = db.query(GroupMember).filter(GroupMember.student_id == student.id).first()
+    project_title = None
+    if gm:
+        proj = db.query(Project).filter(Project.group_id == gm.group_id).first()
+        if proj:
+            project_title = proj.title
+
+    raw_modules = db.query(StudentModuleRecord).filter(StudentModuleRecord.student_id == student.id).all()
+    modules_out = []
+    total_sessions_all = 0
+    total_present_all = 0
+    for m in raw_modules:
+        rate = round((m.present_count / m.total_sessions) * 100, 1) if m.total_sessions > 0 else 100.0
+        total_sessions_all += m.total_sessions
+        total_present_all += m.present_count
+        modules_out.append(StudentModuleRecordOut(
+            id=m.id,
+            module_code=m.module_code,
+            module_name=m.module_name,
+            semester=m.semester,
+            grade=m.grade,
+            total_sessions=m.total_sessions,
+            present_count=m.present_count,
+            absent_count=m.absent_count,
+            attendance_rate=rate,
+        ))
+
+    overall_avg = round(sum(m.grade for m in raw_modules) / len(raw_modules), 2) if raw_modules else None
+    global_rate = round((total_present_all / total_sessions_all) * 100, 1) if total_sessions_all > 0 else 100.0
+
+    pfe_sessions = db.query(Attendance).filter(Attendance.student_id == student.id).order_by(Attendance.session_date.desc()).all()
+
+    return AcademicDossierOut(
+        student=UserOut.model_validate(student),
+        filiere=student.filiere,
+        level=student.level,
+        project_title=project_title,
+        modules=modules_out,
+        overall_average=overall_avg,
+        global_module_attendance_rate=global_rate,
+        pfe_sessions=[AttendanceOut.model_validate(s) for s in pfe_sessions],
+    )
 
 
 @router.get("/supervisor/all")
@@ -149,27 +250,13 @@ def mark_attendance(
         student_id=payload.student_id,
         course_name=payload.course_name,
         session_date=payload.session_date or datetime.utcnow(),
+        week_number=payload.week_number,
         status=payload.status,
         justification_status="none"
     )
     db.add(att)
     db.commit()
     db.refresh(att)
-
-    if payload.status == AttendanceStatus.ABSENT:
-        unexcused_count = db.query(Attendance).filter(
-            Attendance.student_id == payload.student_id,
-            Attendance.status == AttendanceStatus.ABSENT
-        ).count()
-        if unexcused_count >= 3:
-            create_notification(
-                db,
-                payload.student_id,
-                "alert",
-                "Alerte Absentéisme (R13)",
-                f"Attention : vous avez cumulé {unexcused_count} absences non justifiées. Cela peut bloquer la délivrance du Quitus."
-            )
-            db.commit()
 
     log_action(db, "MARK_ATTENDANCE", "attendance", att.id, current_user.id, f"Pointage {payload.status.value} pour étudiant #{payload.student_id}")
     return att

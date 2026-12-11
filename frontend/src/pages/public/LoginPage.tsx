@@ -118,9 +118,9 @@ export const LoginPage: React.FC = () => {
                 />
                 <span>Se souvenir de moi</span>
               </label>
-              <a href="#" onClick={(e) => { e.preventDefault(); alert("Veuillez contacter le secrétariat ou l'administrateur départemental pour réinitialiser vos accès."); }} className="text-azure-400 hover:underline">
+              <Link to="/forgot-password" className="text-azure-400 hover:underline font-semibold">
                 Mot de passe oublié ?
-              </a>
+              </Link>
             </div>
 
             <button
@@ -133,36 +133,21 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Quick Login Test Pills */}
-          <div className="pt-4 border-t border-navy-800 space-y-2">
+          {/* Quick Login Test Pills (Mot de passe commun : Test@2026) */}
+          <div className="pt-4 border-t border-navy-800 space-y-2.5">
             <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider text-center">
-              Comptes Démo Rapides
+              Comptes Démo Rapides (Test@2026)
             </div>
             <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-              <button
-                type="button"
-                onClick={() => setQuickCreds('prof.alami@smartpfe.ma', 'Password123!')}
-                className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-azure-300 font-semibold truncate transition"
-                title="Pr. Mohamed Alami (Encadrant)"
-              >
-                Pr. Alami
-              </button>
-              <button
-                type="button"
-                onClick={() => setQuickCreds('kawtar.mekhfioui@smartpfe.ma', 'Password123!')}
-                className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-cream-200 font-semibold truncate transition"
-                title="Kawtar Mekhfioui (Étudiante G1)"
-              >
-                Kawtar (G1)
-              </button>
-              <button
-                type="button"
-                onClick={() => setQuickCreds('admin@smartpfe.ma', 'Admin123!')}
-                className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-coral-400 font-semibold truncate transition"
-                title="Direction / Admin"
-              >
-                Admin
-              </button>
+              <button type="button" onClick={() => setQuickCreds('admin@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-coral-400 font-semibold truncate">Admin</button>
+              <button type="button" onClick={() => setQuickCreds('coordinateur@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-coral-300 font-semibold truncate">Coordinateur</button>
+              <button type="button" onClick={() => setQuickCreds('prof.multi@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-azure-300 font-semibold truncate">Pr. Multi</button>
+              <button type="button" onClick={() => setQuickCreds('prof.licence@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-azure-300 font-semibold truncate">Pr. Licence</button>
+              <button type="button" onClick={() => setQuickCreds('prof.master@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-azure-300 font-semibold truncate">Pr. Master</button>
+              <button type="button" onClick={() => setQuickCreds('prof.jury@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-azure-300 font-semibold truncate">Pr. Jury</button>
+              <button type="button" onClick={() => setQuickCreds('etu.licence3@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-cream-200 font-semibold truncate">Étu. Lic. 3</button>
+              <button type="button" onClick={() => setQuickCreds('etu.master3@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-cream-200 font-semibold truncate">Étu. Mas. 3</button>
+              <button type="button" onClick={() => setQuickCreds('etu.doctorat2@smartpfe.ma', 'Test@2026')} className="p-1.5 bg-navy-950 hover:bg-navy-800 border border-navy-700 rounded-lg text-cream-200 font-semibold truncate">Étu. Doc. 2</button>
             </div>
           </div>
         </div>

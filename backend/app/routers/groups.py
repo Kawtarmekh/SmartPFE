@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import (
     User, UserRole, StudentGroup, GroupMember, GroupAssignment, 
-    AssignmentStatus, Project
+    AssignmentStatus, Project, LevelRule
 )
 from app.schemas import (
     GroupCreate, StudentGroupOut, AssignSupervisorRequest, 
@@ -34,6 +34,26 @@ def create_group(
             detail="Seul l'administrateur ou un responsable d'affectation peut constituer des groupes."
         )
 
+    level = payload.level if payload.level in ("Licence", "Master", "Doctorat") else "Licence"
+    rule = db.query(LevelRule).filter(LevelRule.level == level).first()
+    min_sz = rule.min_group_size if rule else (2 if level == "Licence" else 1)
+    max_sz = rule.max_group_size if rule else (3 if level == "Licence" else 1)
+    allow_solo = rule.allow_solo_derogation if rule else True
+
+    if payload.student_ids:
+        count = len(payload.student_ids)
+        if count > max_sz:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Taille de groupe invalide pour {level} : maximum {max_sz} étudiant(s) autorisé(s)."
+            )
+        if count < min_sz:
+            if not (level == "Licence" and count == 1 and payload.solo_derogation and allow_solo):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Le niveau {level} exige au minimum {min_sz} étudiant(s) par groupe (sauf dérogation admin)."
+                )
+
     # R1: Check student uniqueness across active groups
     for sid in payload.student_ids:
         existing = db.query(GroupMember).filter(GroupMember.student_id == sid).first()
@@ -48,6 +68,8 @@ def create_group(
     group = StudentGroup(
         name=payload.name,
         filiere=payload.filiere,
+        level=level,
+        solo_derogation=bool(payload.solo_derogation),
         academic_year=payload.academic_year,
         created_by_id=current_user.id,
         created_at=datetime.utcnow()
@@ -176,6 +198,7 @@ def get_my_group(
 
 @router.get("/my-supervised-groups", response_model=List[StudentGroupOut])
 def get_my_supervised_groups(
+    level: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role([UserRole.SUPERVISOR]))
 ):
@@ -183,18 +206,40 @@ def get_my_supervised_groups(
         GroupAssignment.supervisor_id == current_user.id,
         GroupAssignment.status == AssignmentStatus.ACTIVE
     ).all()
-    return [a.group for a in assignments if a.group]
+    groups = [a.group for a in assignments if a.group]
+    if level and level != "Tous":
+        groups = [g for g in groups if (g.level or "Licence") == level]
+    return groups
+
+
+@router.get("/by-level", response_model=List[StudentGroupOut])
+def list_groups_for_student_level(
+    level: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Liste en lecture seule des groupes du niveau de l'étudiant (noms, membres, statut, sans accès aux messages privés)."""
+    target_level = level or (current_user.level if current_user.role == UserRole.STUDENT else None)
+    query = db.query(StudentGroup)
+    if target_level and target_level != "Tous":
+        query = query.filter(StudentGroup.level == target_level)
+    return query.order_by(StudentGroup.id.asc()).all()
 
 
 @router.get("", response_model=List[StudentGroupOut])
 def list_all_groups(
     filiere: Optional[str] = None,
+    level: Optional[str] = None,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_role([UserRole.ADMIN]))
+    current_user: User = Depends(get_current_user)
 ):
+    if current_user.role != UserRole.ADMIN and not current_user.can_assign_groups:
+        raise HTTPException(status_code=403, detail="Accès réservé à l'administration ou au coordinateur.")
     query = db.query(StudentGroup)
     if filiere:
         query = query.filter(StudentGroup.filiere == filiere)
+    if level and level != "Tous":
+        query = query.filter(StudentGroup.level == level)
     return query.all()
 
 

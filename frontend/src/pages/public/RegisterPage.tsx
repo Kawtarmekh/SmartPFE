@@ -17,7 +17,9 @@ export const RegisterPage: React.FC = () => {
   const [cne, setCne] = useState('');
   const [filiere, setFiliere] = useState('Génie Informatique');
   const [customFiliere, setCustomFiliere] = useState('');
-  const [level, setLevel] = useState('5ème Année (PFE)');
+  const [level, setLevel] = useState('Licence');
+  const [laboratory, setLaboratory] = useState('');
+  const [thesisDirector, setThesisDirector] = useState('');
 
   // Supervisor fields
   const [department, setDepartment] = useState('Génie Informatique');
@@ -57,7 +59,9 @@ export const RegisterPage: React.FC = () => {
           full_name: fullName,
           cne,
           filiere: effectiveFiliere,
-          level
+          level,
+          laboratory: level === 'Doctorat' ? laboratory : undefined,
+          thesis_director: level === 'Doctorat' ? thesisDirector : undefined,
         });
       } else {
         await authApi.registerSupervisor({
@@ -224,14 +228,43 @@ export const RegisterPage: React.FC = () => {
                   )}
 
                   <div>
-                    <label className="block text-xs font-bold text-cream-200 mb-1">Niveau d'Études</label>
-                    <input
-                      type="text"
-                      disabled
+                    <label className="block text-xs font-bold text-cream-200 mb-1">Niveau d'Études *</label>
+                    <select
+                      required
                       value={level}
-                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-navy-950/50 border border-navy-800 text-slate-400 rounded-xl"
-                    />
+                      onChange={(e) => setLevel(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-navy-950 border border-navy-800 text-white rounded-xl focus:ring-2 focus:ring-royal-500 focus:outline-none"
+                    >
+                      <option value="Licence">Licence (PFE en binôme ou trinôme)</option>
+                      <option value="Master">Master (PFE / Mémoire individuel)</option>
+                      <option value="Doctorat">Doctorat (Thèse individuelle)</option>
+                    </select>
                   </div>
+
+                  {level === 'Doctorat' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-xs font-bold text-cream-200 mb-1">Laboratoire de recherche</label>
+                        <input
+                          type="text"
+                          value={laboratory}
+                          onChange={(e) => setLaboratory(e.target.value)}
+                          placeholder="Ex: Laboratoire LRIT"
+                          className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-navy-950 border border-navy-800 text-white rounded-xl focus:ring-2 focus:ring-royal-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-cream-200 mb-1">Directeur de thèse</label>
+                        <input
+                          type="text"
+                          value={thesisDirector}
+                          onChange={(e) => setThesisDirector(e.target.value)}
+                          placeholder="Ex: Pr. Nadia El Fassi"
+                          className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-navy-950 border border-navy-800 text-white rounded-xl focus:ring-2 focus:ring-royal-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

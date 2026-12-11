@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { defensesApi } from '../../services/api';
 import { DefenseSession } from '../../types';
-import { Calendar, Clock, MapPin, Award, Users, Download, FileText, CheckCircle2 } from 'lucide-react';
+import { Calendar, Clock, MapPin, Award, Users, Download, FileText, CheckCircle2, Lock, MessageSquare } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export const DefenseViewPage: React.FC = () => {
@@ -65,7 +65,7 @@ export const DefenseViewPage: React.FC = () => {
             <span>Télécharger Convocation (PDF)</span>
           </a>
 
-          {defense.status === 'completed' && (
+          {defense.status === 'completed' && defense.grades_published && (
             <a
               href={defensesApi.getPvUrl(defense.id)}
               target="_blank"
@@ -111,17 +111,36 @@ export const DefenseViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Grading Results if Completed */}
-      {defense.status === 'completed' && (
-        <div className="bg-white p-6 rounded-3xl border border-emerald-300 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
+      {/* Grading Results: Controlled Publication */}
+      {defense.status === 'completed' && !defense.grades_published && (
+        <div className="bg-amber-50 p-6 rounded-3xl border border-amber-200 flex items-start space-x-3.5">
+          <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-sm font-extrabold text-amber-950">Délibération terminée — Publication en attente</h2>
+            <p className="text-xs text-amber-800">
+              Votre soutenance a été évaluée par le jury. La note finale, la mention, les commentaires de l'encadrant et le PV officiel seront visibles ici dès leur publication officielle.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {defense.status === 'completed' && defense.grades_published && (
+        <div className="bg-white p-6 rounded-3xl border border-emerald-300 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center space-x-2">
               <Award className="w-5 h-5 text-emerald-600" />
               <h2 className="text-base font-bold text-slate-900">Résultats & Délibération Officielle du Jury</h2>
             </div>
-            <span className="bg-emerald-100 text-emerald-800 text-xs px-3 py-1 rounded-full font-bold">
-              Mention {defense.mention}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="bg-slate-100 text-slate-600 text-[10px] px-2.5 py-1 rounded-full font-semibold flex items-center gap-1">
+                <Lock className="w-3 h-3" /> Archive officielle (lecture seule)
+              </span>
+              <span className="bg-emerald-100 text-emerald-800 text-xs px-3 py-1 rounded-full font-bold">
+                Mention {defense.mention}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -142,6 +161,27 @@ export const DefenseViewPage: React.FC = () => {
               <div className="text-2xl font-black text-emerald-700 mt-1">{defense.final_grade} / 20</div>
             </div>
           </div>
+
+          {(defense.supervisor_comments || defense.jury_comments) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              {defense.supervisor_comments && (
+                <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1">
+                  <div className="text-xs font-extrabold text-sky-900 flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5" /> Commentaire de l'encadrant
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">{defense.supervisor_comments}</p>
+                </div>
+              )}
+              {defense.jury_comments && (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                  <div className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5" /> Appréciation générale du jury
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">{defense.jury_comments}</p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

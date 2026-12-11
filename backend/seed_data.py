@@ -5,695 +5,544 @@ from datetime import datetime, timedelta
 # Ensure backend root is on sys.path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from app.database import SessionLocal, engine, Base
+from app.database import SessionLocal, engine, Base, ensure_sqlite_columns
 from app.models import (
     User, UserRole, AccountStatus, StudentGroup, GroupMember,
     GroupAssignment, AssignmentStatus, SubjectProposal, ProposalStatus,
     Project, ProjectStatus, Task, TaskStatus, Deliverable, MilestoneType,
     ReviewStatus, CodeVersion, DefenseSession, DefenseStatus, Room,
-    JuryMember, JuryRole, Attendance, AttendanceStatus, Message, JournalEntry,
-    Alert, AlertType
+    RoomRequest, RequestStatus, JuryMember, JuryRole, Attendance, AttendanceStatus,
+    Message, JournalEntry, WeeklyLog, StudentModuleRecord, LevelRule,
+    Alert, AlertType, Notification
 )
 from app.utils.security import get_password_hash
+from app.services.pdf_service import generate_pv_pdf, generate_convocation_pdf
+from app.config import settings
 
-def seed(force_reseed=False):
-    # Recreate tables if forced or fresh
+
+def _create_dummy_file(folder: str, filename: str, content: bytes):
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, filename)
+    with open(path, "wb") as f:
+        f.write(content)
+    return path
+
+
+def _seed_academic_modules(db, student: User, level: str):
+    if level == "Licence":
+        modules = [
+            ("INF301", "Algorithmique & Structures de Données", "S5", 15.5, 24, 23, 1),
+            ("INF302", "Bases de Données Relationnelles & SQL", "S5", 16.0, 20, 19, 1),
+            ("INF303", "Programmation Orientée Objet (Java)", "S5", 14.5, 22, 20, 2),
+            ("INF304", "Génie Logiciel & Modélisation UML", "S6", 16.5, 20, 20, 0),
+            ("INF305", "Développement Web Full-Stack", "S6", 17.0, 24, 22, 2),
+        ]
+    elif level == "Master":
+        modules = [
+            ("MST401", "Architecture Microservices & Cloud", "M1", 16.25, 20, 19, 1),
+            ("MST402", "Intelligence Artificielle & Machine Learning", "M1", 15.75, 22, 21, 1),
+            ("MST403", "Sécurité Applicative & DevSecOps", "M2", 16.8, 18, 18, 0),
+            ("MST404", "Méthodologie de Recherche Scientifique", "M2", 17.2, 14, 14, 0),
+        ]
+    else:
+        modules = [
+            ("DOC501", "Séminaire Doctoral IA & Systèmes Complexes", "D1", 17.5, 12, 12, 0),
+            ("DOC502", "Rédaction d'Articles Scientifiques IEEE/ACM", "D1", 18.0, 10, 10, 0),
+            ("DOC503", "Méthodes Formelles & Vérification Avancée", "D2", 16.9, 10, 9, 1),
+        ]
+
+    for code, name, sem, grade, tot, pres, abs_c in modules:
+        db.add(StudentModuleRecord(
+            student_id=student.id,
+            module_code=code,
+            module_name=name,
+            semester=sem,
+            grade=grade,
+            total_sessions=tot,
+            present_count=pres,
+            absent_count=abs_c,
+        ))
+
+
+def seed(force_reseed: bool = False):
     if force_reseed:
         Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    ensure_sqlite_columns()
 
+    db = SessionLocal()
     if not force_reseed and db.query(User).filter(User.email == "admin@smartpfe.ma").first():
         print("Database already seeded. Run with --reseed to refresh.")
         db.close()
         return
 
-    print("Seeding database with SmartPFE v2.2 test data (Every professor has at least 1 group)...")
+    print("Seeding SmartPFE multi-niveaux (Licence / Master / Doctorat)...")
 
-    default_pwd = get_password_hash("Password123!")
+    demo_hash = get_password_hash("Test@2026")
+    justif_pdf = _create_dummy_file(
+        settings.JUSTIFICATIONS_DIR,
+        "certificat_medical_demo.pdf",
+        b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+    )
+    deliverable_pdf = _create_dummy_file(
+        settings.DELIVERABLES_DIR,
+        "rapport_pfe_demo.pdf",
+        b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+    )
 
-    # 1. Admin
+    # 1. Règles paramétrables par niveau
+    db.add_all([
+        LevelRule(
+            level="Licence", min_group_size=2, max_group_size=3, allow_solo_derogation=True,
+            deliverables_label="Fiche de cadrage, Rapport intermédiaire, Mémoire final",
+            jury_size=3, defense_duration_minutes=45
+        ),
+        LevelRule(
+            level="Master", min_group_size=1, max_group_size=1, allow_solo_derogation=True,
+            deliverables_label="Fiche de cadrage, Rapport intermédiaire, Mémoire final",
+            jury_size=3, defense_duration_minutes=60
+        ),
+        LevelRule(
+            level="Doctorat", min_group_size=1, max_group_size=1, allow_solo_derogation=True,
+            deliverables_label="Rapport d'avancement annuel, Articles, Manuscrit de thèse",
+            jury_size=5, defense_duration_minutes=90
+        ),
+    ])
+    db.flush()
+
+    # 2. Administration & Coordination (mot de passe Test@2026 pour tous)
     admin = User(
-        email="admin@smartpfe.ma",
-        hashed_password=get_password_hash("Admin123!"),
-        full_name="Dr. Administrateur Général",
-        role=UserRole.ADMIN,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Direction des Études"
+        email="admin@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Dr. Admin SmartPFE", role=UserRole.ADMIN,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Direction des Études", can_assign_groups=True,
+        supervised_levels="Licence,Master,Doctorat"
     )
-    db.add(admin)
+    coordinateur = User(
+        email="coordinateur@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Karim Coordinateur", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Génie Informatique", grade="Coordinateur Pédagogique",
+        specialties="Affectation Groupes, Pilotage PFE",
+        supervised_levels="Licence,Master,Doctorat", can_assign_groups=True, max_groups=6
+    )
 
-    # 2. Professors / Supervisors (5 profs)
-    p_alami = User(
-        email="prof.alami@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Mohamed Alami",
-        role=UserRole.SUPERVISOR,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Génie Informatique",
-        grade="Professeur de l'Enseignement Supérieur (PES)",
-        specialties="Génie Logiciel, Cloud, Architecture Microservices",
-        can_assign_groups=True
+    # 3. Encadrants (6 cas demandés)
+    prof_sansgroupe = User(
+        email="prof.sansgroupe@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Omar El Ouafi", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Génie Logiciel", grade="Professeur Assistant (PA)",
+        specialties="Cloud, DevOps, Microservices", supervised_levels="Licence,Master,Doctorat"
     )
-    p_bennani = User(
-        email="prof.bennani@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Fatima Bennani",
-        role=UserRole.SUPERVISOR,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Génie Informatique",
-        grade="Professeur Habilité (PH)",
-        specialties="Intelligence Artificielle, Deep Learning, Vision par Ordinateur",
-        can_assign_groups=False
+    prof_licence = User(
+        email="prof.licence@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Mohamed Alami", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Génie Informatique", grade="Professeur Habilité (PH)",
+        specialties="Développement Web, Architectures Distribuées", supervised_levels="Licence"
     )
-    p_chraibi = User(
-        email="prof.chraibi@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Karim Chraibi",
-        role=UserRole.SUPERVISOR,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Réseaux & Télécommunications",
-        grade="Professeur Habilité (PH)",
-        specialties="Cybersécurité, Cryptographie, Systèmes Distribués",
-        can_assign_groups=False
+    prof_master = User(
+        email="prof.master@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Fatima Bennani", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Intelligence Artificielle", grade="PES",
+        specialties="Deep Learning, NLP, Vision par Ordinateur", supervised_levels="Master"
     )
-    p_drissi = User(
-        email="prof.drissi@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Sanae Drissi",
-        role=UserRole.SUPERVISOR,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Génie Informatique",
-        grade="Professeur Assistant (PA)",
-        specialties="IoT, Systèmes Embarqués, Edge Computing",
-        can_assign_groups=False
+    prof_doctorat = User(
+        email="prof.doctorat@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Nadia El Fassi", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Laboratoire LRIT", grade="Directrice de Thèse (PES)",
+        specialties="Systèmes Multi-Agents, Calcul Quantique", supervised_levels="Doctorat"
     )
-    p_elouafi = User(
-        email="prof.elouafi@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Omar El Ouafi",
-        role=UserRole.SUPERVISOR,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        department="Informatique & Mathématiques",
-        grade="Professeur de l'Enseignement Supérieur (PES)",
-        specialties="DevOps, Conteneurs, Big Data",
-        can_assign_groups=False
+    prof_multi = User(
+        email="prof.multi@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Youssef Mansouri", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Génie Informatique & Data", grade="Professeur Habilité (PH)",
+        specialties="Big Data, IoT, Cybersécurité",
+        supervised_levels="Licence,Master,Doctorat", max_groups=6
     )
-    db.add_all([p_alami, p_bennani, p_chraibi, p_drissi, p_elouafi])
+    prof_jury = User(
+        email="prof.jury@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Sanae Chraibi", role=UserRole.SUPERVISOR,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        department="Systèmes d'Information", grade="Professeur Habilité (PH)",
+        specialties="Audit SI, Qualité Logicielle", supervised_levels=""  # Jury uniquement
+    )
+
+    db.add_all([admin, coordinateur, prof_sansgroupe, prof_licence, prof_master, prof_doctorat, prof_multi, prof_jury])
     db.flush()
 
-    # 3. Students
-    # Group 1 students (Kawtar, Afaf, Imane)
-    s_kawtar = User(
-        email="kawtar.mekhfioui@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Kawtar Mekhfioui",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456789",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    # 4. Étudiants (3 Licence + coéquipiers trinôme + 3 Master + 3 Doctorat)
+    etu_l1 = User(
+        email="etu.licence1@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Salma Idrissi (L1)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026001", filiere="Génie Logiciel", level="Licence"
     )
-    s_afaf = User(
-        email="afaf.amghar@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Afaf Amghar",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456790",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_l2 = User(
+        email="etu.licence2@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Hamza Berrada (L2)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026002", filiere="Génie Informatique", level="Licence"
     )
-    s_imane = User(
-        email="imane.hassani@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Imane Hassani",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456791",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_l2b = User(
+        email="etu.licence2b@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Zineb Alaoui (Coéquipière L2)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026002B", filiere="Génie Informatique", level="Licence"
     )
-    # Group 2 students (Yassine, Salma)
-    s_yassine = User(
-        email="yassine.tazi@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Yassine Tazi",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456792",
-        filiere="Réseaux & Télécoms",
-        level="5ème Année (PFE)"
+    etu_l2c = User(
+        email="etu.licence2c@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Amine Tazi (Coéquipier L2)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026002C", filiere="Génie Informatique", level="Licence"
     )
-    s_salma = User(
-        email="salma.berrada@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Salma Berrada",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456793",
-        filiere="Réseaux & Télécoms",
-        level="5ème Année (PFE)"
+    etu_l3 = User(
+        email="etu.licence3@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Kenza Benali (L3)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026003", filiere="Génie Informatique", level="Licence"
     )
-    # Group 3 students (Hamza, Salma M) -> for Pr. Bennani
-    s_hamza = User(
-        email="hamza.bennani@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Hamza Bennani",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456794",
-        filiere="Data Science & IA",
-        level="5ème Année (PFE)"
+    etu_l3b = User(
+        email="etu.licence3b@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Mehdi Lahlou (Binôme L3)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="L2026003B", filiere="Génie Informatique", level="Licence"
     )
-    s_salma_m = User(
-        email="salma.mnaour@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Salma Mnaour",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456795",
-        filiere="Data Science & IA",
-        level="5ème Année (PFE)"
+
+    etu_m1 = User(
+        email="etu.master1@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Aya Rahmani (M1)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="M2026001", filiere="Data Science & IA", level="Master"
     )
-    # Group 4 students (Amine, Nouhaila) -> for Pr. Drissi
-    s_amine = User(
-        email="amine.chami@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Amine Chami",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456796",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_m2 = User(
+        email="etu.master2@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Othmane Ziani (M2)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="M2026002", filiere="Data Science & IA", level="Master"
     )
-    s_nouhaila = User(
-        email="nouhaila.lahlou@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Nouhaila Lahlou",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456797",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_m3 = User(
+        email="etu.master3@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Ines Fassi (M3)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="M2026003", filiere="Cybersécurité & Cloud", level="Master"
     )
-    # Group 5 students (Othmane, Kenza) -> for Pr. El Ouafi
-    s_othmane = User(
-        email="othmane.bennis@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Othmane Bennis",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456798",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+
+    etu_d1 = User(
+        email="etu.doctorat1@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Yassine Kadiri (D1)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="D2026001", filiere="Informatique & Systèmes", level="Doctorat",
+        laboratory="Laboratoire LRIT", thesis_director="Pr. Nadia El Fassi"
     )
-    s_kenza = User(
-        email="kenza.filali@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Kenza Filali",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456799",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_d2 = User(
+        email="etu.doctorat2@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Meriem Sabri (D2)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="D2026002", filiere="Informatique & Systèmes", level="Doctorat",
+        laboratory="Laboratoire LRIT", thesis_director="Pr. Nadia El Fassi"
     )
-    # Group 6 students (Lina, Mehdi) -> 2ème groupe pour Pr. Mohamed Alami !
-    s_lina = User(
-        email="lina.mansouri@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Lina El Mansouri",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456801",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+    etu_d3 = User(
+        email="etu.doctorat3@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Tariq Benjelloun (D3)", role=UserRole.STUDENT,
+        account_status=AccountStatus.ACTIVE, email_verified=True,
+        cne="D2026003", filiere="Réseaux & Quantique", level="Doctorat",
+        laboratory="Laboratoire LaRIT", thesis_director="Pr. Youssef Mansouri"
     )
-    s_mehdi = User(
-        email="mehdi.ziani@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Mehdi Ziani",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.ACTIVE,
-        email_verified=True,
-        cne="G13456802",
-        filiere="Génie Informatique",
-        level="5ème Année (PFE)"
+
+    # 1 Pending account for Admin validation demo
+    pending_etu = User(
+        email="nouveau.etudiant@smartpfe.ma", hashed_password=demo_hash,
+        full_name="Rania Mouline (En attente)", role=UserRole.STUDENT,
+        account_status=AccountStatus.PENDING, email_verified=True,
+        cne="L2026099", filiere="Génie Logiciel", level="Licence"
     )
-    # Un compte étudiant en attente (pour tester la validation admin)
-    s_pending = User(
-        email="nouveau.candidat@smartpfe.ma",
-        hashed_password=default_pwd,
-        full_name="Youssef Naciri",
-        role=UserRole.STUDENT,
-        account_status=AccountStatus.PENDING,
-        email_verified=True,
-        cne="G13456800",
-        filiere="Génie Civil",
-        level="5ème Année (PFE)"
-    )
+
+    all_students = [etu_l1, etu_l2, etu_l2b, etu_l2c, etu_l3, etu_l3b, etu_m1, etu_m2, etu_m3, etu_d1, etu_d2, etu_d3]
+    db.add_all(all_students + [pending_etu])
+    db.flush()
+
+    for st in all_students:
+        _seed_academic_modules(db, st, st.level or "Licence")
+    db.flush()
+
+    # 5. Salles (incluant Salle B pour tester le conflit horaire grisé)
+    salle_a = Room(name="Amphi A (Principal)", capacity=120, has_projector=True, has_videoconf=True, has_sound_system=True)
+    salle_b = Room(name="Salle B (Conférences)", capacity=45, has_projector=True, has_videoconf=True, has_sound_system=False)
+    salle_c = Room(name="Salle C102 (Séminaire)", capacity=30, has_projector=True, has_videoconf=False, has_sound_system=False)
+    db.add_all([salle_a, salle_b, salle_c])
+    db.flush()
+
+    # 6. Groupes multi-niveaux (Licence trinôme/binôme, Master solo, Doctorat solo)
+    grp_l2 = StudentGroup(name="G-LIC-01 (Trinôme)", filiere="Génie Informatique", level="Licence", created_by_id=coordinateur.id)
+    grp_l3 = StudentGroup(name="G-LIC-02 (Binôme)", filiere="Génie Informatique", level="Licence", created_by_id=coordinateur.id)
+    grp_m2 = StudentGroup(name="G-MST-01 (Solo)", filiere="Data Science & IA", level="Master", created_by_id=coordinateur.id)
+    grp_m3 = StudentGroup(name="G-MST-02 (Solo Soutenu)", filiere="Cybersécurité & Cloud", level="Master", created_by_id=coordinateur.id)
+    grp_d2 = StudentGroup(name="G-DOC-01 (Thèse En Cours)", filiere="Informatique & Systèmes", level="Doctorat", created_by_id=coordinateur.id)
+    grp_d3 = StudentGroup(name="G-DOC-02 (Thèse Soutenue)", filiere="Réseaux & Quantique", level="Doctorat", created_by_id=coordinateur.id)
+    db.add_all([grp_l2, grp_l3, grp_m2, grp_m3, grp_d2, grp_d3])
+    db.flush()
+
     db.add_all([
-        s_kawtar, s_afaf, s_imane, s_yassine, s_salma,
-        s_hamza, s_salma_m, s_amine, s_nouhaila, s_othmane, s_kenza,
-        s_lina, s_mehdi, s_pending
+        GroupMember(group_id=grp_l2.id, student_id=etu_l2.id),
+        GroupMember(group_id=grp_l2.id, student_id=etu_l2b.id),
+        GroupMember(group_id=grp_l2.id, student_id=etu_l2c.id),
+        GroupMember(group_id=grp_l3.id, student_id=etu_l3.id),
+        GroupMember(group_id=grp_l3.id, student_id=etu_l3b.id),
+        GroupMember(group_id=grp_m2.id, student_id=etu_m2.id),
+        GroupMember(group_id=grp_m3.id, student_id=etu_m3.id, supervisor_grade=17.5, supervisor_feedback="Excellent travail d'architecture Zero-Trust."),
+        GroupMember(group_id=grp_d2.id, student_id=etu_d2.id),
+        GroupMember(group_id=grp_d3.id, student_id=etu_d3.id, supervisor_grade=18.5, supervisor_feedback="Publications Q1 acceptées, soutenance remarquable."),
+    ])
+
+    db.add_all([
+        GroupAssignment(group_id=grp_l2.id, supervisor_id=prof_licence.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
+        GroupAssignment(group_id=grp_l3.id, supervisor_id=prof_multi.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
+        GroupAssignment(group_id=grp_m2.id, supervisor_id=prof_master.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
+        GroupAssignment(group_id=grp_m3.id, supervisor_id=prof_multi.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
+        GroupAssignment(group_id=grp_d2.id, supervisor_id=prof_doctorat.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
+        GroupAssignment(group_id=grp_d3.id, supervisor_id=prof_multi.id, assigned_by_id=coordinateur.id, status=AssignmentStatus.ACTIVE),
     ])
     db.flush()
 
-    # 4. Rooms
-    r_amphi = Room(name="Amphithéâtre Ibn Khaldoun", capacity=120, has_projector=True, has_videoconf=True, has_sound_system=True)
-    r_salle1 = Room(name="Salle A101 (Conférences)", capacity=40, has_projector=True, has_videoconf=True, has_sound_system=False)
-    r_salle2 = Room(name="Salle B204 (Soutenances)", capacity=30, has_projector=True, has_videoconf=False, has_sound_system=False)
-    db.add_all([r_amphi, r_salle1, r_salle2])
-    db.flush()
-
-    # 5. Student Groups (G1 à G6 - Chaque prof a au moins 1 groupe, Pr. Alami a 2 groupes : G1 & G6)
-    g1 = StudentGroup(name="Groupe G1 - SmartPFE", filiere="Génie Informatique", academic_year="2025-2026", created_by_id=admin.id)
-    g2 = StudentGroup(name="Groupe G2 - CyberSec AI", filiere="Réseaux & Télécoms", academic_year="2025-2026", created_by_id=admin.id)
-    g3 = StudentGroup(name="Groupe G3 - Vision IA & Santé", filiere="Data Science & IA", academic_year="2025-2026", created_by_id=admin.id)
-    g4 = StudentGroup(name="Groupe G4 - IoT Smart Campus", filiere="Génie Informatique", academic_year="2025-2026", created_by_id=admin.id)
-    g5 = StudentGroup(name="Groupe G5 - Cloud DevOps Microservices", filiere="Génie Informatique", academic_year="2025-2026", created_by_id=admin.id)
-    g6 = StudentGroup(name="Groupe G6 - SmartCampus Analytics", filiere="Génie Informatique", academic_year="2025-2026", created_by_id=admin.id)
-    db.add_all([g1, g2, g3, g4, g5, g6])
-    db.flush()
-
-    # Group Members with initial supervisor continuous evaluations
+    # 7. Catalogue de sujets par niveau + Proposition en discussion pour G-LIC-01 + Propositions solo
     db.add_all([
-        # G1 (Mohamed Alami)
-        GroupMember(group_id=g1.id, student_id=s_kawtar.id, supervisor_grade=17.5, supervisor_feedback="Excellente rigueur architecturale et leadership."),
-        GroupMember(group_id=g1.id, student_id=s_afaf.id, supervisor_grade=17.0, supervisor_feedback="Algorithmes d'optimisation très performants."),
-        GroupMember(group_id=g1.id, student_id=s_imane.id, supervisor_grade=17.0, supervisor_feedback="Conception UI et scène 3D de haute qualité."),
-        # G2 (Karim Chraibi)
-        GroupMember(group_id=g2.id, student_id=s_yassine.id, supervisor_grade=15.5, supervisor_feedback="Bonne maîtrise des protocoles cryptographiques."),
-        GroupMember(group_id=g2.id, student_id=s_salma.id, supervisor_grade=16.0, supervisor_feedback="Analyse de sécurité réseau approfondie."),
-        # G3 (Fatima Bennani)
-        GroupMember(group_id=g3.id, student_id=s_hamza.id, supervisor_grade=16.5, supervisor_feedback="Précision des modèles CNN remarquable."),
-        GroupMember(group_id=g3.id, student_id=s_salma_m.id, supervisor_grade=16.0, supervisor_feedback="Excellente segmentation d'images biomédicales."),
-        # G4 (Sanae Drissi)
-        GroupMember(group_id=g4.id, student_id=s_amine.id, supervisor_grade=15.0, supervisor_feedback="Bonne intégration des capteurs LoRaWAN."),
-        GroupMember(group_id=g4.id, student_id=s_nouhaila.id, supervisor_grade=15.5, supervisor_feedback="Dashboard temps réel très réactif."),
-        # G5 (Omar El Ouafi)
-        GroupMember(group_id=g5.id, student_id=s_othmane.id, supervisor_grade=16.0, supervisor_feedback="Pipelines CI/CD Kubernetes sans faille."),
-        GroupMember(group_id=g5.id, student_id=s_kenza.id, supervisor_grade=16.5, supervisor_feedback="Architecture microservices résiliente."),
-        # G6 (2ème groupe de Mohamed Alami)
-        GroupMember(group_id=g6.id, student_id=s_lina.id, supervisor_grade=15.0, supervisor_feedback="Très bonne progression sur le module d'analyse Big Data."),
-        GroupMember(group_id=g6.id, student_id=s_mehdi.id, supervisor_grade=None, supervisor_feedback=None)
-    ])
-
-    # Assign Supervisors (Pr. Alami encadre G1 et G6 !)
-    db.add(GroupAssignment(group_id=g1.id, supervisor_id=p_alami.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.add(GroupAssignment(group_id=g2.id, supervisor_id=p_chraibi.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.add(GroupAssignment(group_id=g3.id, supervisor_id=p_bennani.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.add(GroupAssignment(group_id=g4.id, supervisor_id=p_drissi.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.add(GroupAssignment(group_id=g5.id, supervisor_id=p_elouafi.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.add(GroupAssignment(group_id=g6.id, supervisor_id=p_alami.id, assigned_by_id=admin.id, status=AssignmentStatus.ACTIVE))
-    db.flush()
-
-    # 6. Proposals & Projects for each group
-    # Project 1 (SmartPFE - Group 1)
-    prop1 = SubjectProposal(
-        group_id=g1.id,
-        proposed_by_id=p_alami.id,
-        title="SmartPFE — Système universitaire de gestion des PFE et de planification automatique des soutenances",
-        description="Plateforme web unifiée permettant la gestion complète du cycle de vie des PFE : constitution des groupes, validation des sujets, suivi en 3 jalons, moteur de planification sans conflit et amphithéâtre 3D.",
-        objectives="Automatiser la planification, éliminer les doubles réservations, centraliser les livrables et générer les PV officiels.",
-        technologies="React 18, TypeScript, Tailwind CSS, Three.js, FastAPI, Python 3.12, SQLite/PostgreSQL",
-        similarity_flag=False,
-        status=ProposalStatus.APPROVED
-    )
-    db.add(prop1)
-    db.flush()
-
-    proj1 = Project(
-        group_id=g1.id,
-        title=prop1.title,
-        description=prop1.description,
-        objectives=prop1.objectives,
-        technologies=prop1.technologies,
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=True, # Validated Quitus for G1
-        quitus_granted_at=datetime.utcnow() - timedelta(days=2),
-        quitus_granted_by_id=p_alami.id
-    )
-    db.add(proj1)
-
-    # Project 2 (CyberSec AI - Group 2)
-    prop2 = SubjectProposal(
-        group_id=g2.id,
-        proposed_by_id=p_chraibi.id,
-        title="Plateforme d'audit et de détection automatique des vulnérabilités réseau par IA",
-        description="Système d'évaluation de posture de sécurité basé sur l'apprentissage par renforcement pour simuler des cyberattaques et proposer des correctifs.",
-        objectives="Automatiser les tests d'intrusion et générer des rapports de conformité.",
-        technologies="Python, PyTorch, Snort, Wireshark, Docker, Vue.js",
-        similarity_flag=False,
-        status=ProposalStatus.APPROVED
-    )
-    db.add(prop2)
-    db.flush()
-
-    proj2 = Project(
-        group_id=g2.id,
-        title=prop2.title,
-        description=prop2.description,
-        objectives=prop2.objectives,
-        technologies=prop2.technologies,
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=False # En cours pour G2
-    )
-    db.add(proj2)
-
-    # Project 3 (Vision IA - Group 3 for Pr. Bennani)
-    proj3 = Project(
-        group_id=g3.id,
-        title="Diagnostic assisté par ordinateur des pathologies rétiniennes par Deep Learning",
-        description="Algorithmes de vision par ordinateur pour la détection précoce de la rétinopathie diabétique à partir de photographies du fond d'œil.",
-        objectives="Segmentation sémantique des microanévrismes et classification multiclasse.",
-        technologies="Python, TensorFlow, OpenCV, FastAPI, React",
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=True,
-        quitus_granted_at=datetime.utcnow() - timedelta(days=5),
-        quitus_granted_by_id=p_bennani.id
-    )
-    db.add(proj3)
-
-    # Project 4 (IoT Smart Campus - Group 4 for Pr. Drissi)
-    prop4 = SubjectProposal(
-        group_id=g4.id,
-        proposed_by_id=p_drissi.id,
-        title="Gestion énergétique intelligente d'un campus universitaire via capteurs IoT et Edge AI",
-        description="Optimisation de l'éclairage et de la climatisation des amphithéâtres basée sur la détection d'occupation et la prédiction météo.",
-        objectives="Réduire l'empreinte carbone et surveiller les consommations en temps réel.",
-        technologies="ESP32, LoRaWAN, MQTT, InfluxDB, Grafana, Node.js",
-        similarity_flag=False,
-        status=ProposalStatus.APPROVED
-    )
-    db.add(prop4)
-    db.flush()
-
-    proj4 = Project(
-        group_id=g4.id,
-        title=prop4.title,
-        description=prop4.description,
-        objectives=prop4.objectives,
-        technologies=prop4.technologies,
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=False
-    )
-    db.add(proj4)
-
-    # Project 5 (Cloud DevOps - Group 5 for Pr. El Ouafi)
-    proj5 = Project(
-        group_id=g5.id,
-        title="Infrastructure GitOps multi-cloud et monitoring automatisé pour microservices",
-        description="Mise en place d'un pipeline continu avec déploiements progressifs Canary et observabilité complète OpenTelemetry.",
-        objectives="Zéro downtime lors des releases et auto-scaling prédictif.",
-        technologies="Kubernetes, ArgoCD, Prometheus, Terraform, Go",
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=False
-    )
-    db.add(proj5)
-
-    # Project 6 (SmartCampus Analytics - Group 6, 2ème groupe de Pr. Mohamed Alami)
-    # Démontre aussi le cas R10 : deux groupes travaillant sur le thème Smart Campus avec différentiation claire
-    prop6 = SubjectProposal(
-        group_id=g6.id,
-        proposed_by_id=s_lina.id,
-        title="Gestion et prédiction analytique de la fréquentation d'un campus universitaire par Big Data",
-        description="Plateforme analytique temps réel exploitant les données historiques et capteurs du campus pour prévoir l'occupation des salles et l'affluence.",
-        objectives="Tableaux de bord décisionnels pour l'administration et prédiction par séries temporelles.",
-        technologies="Python, Apache Kafka, Spark, FastAPI, React, PostgreSQL",
-        similarity_flag=True,
-        similar_to_id=prop4.id,
-        difference_note="Orientation Big Data prédictif & aide à la décision (distinct du volet matériel IoT/ESP32 du Groupe G4).",
-        status=ProposalStatus.APPROVED
-    )
-    db.add(prop6)
-    db.flush()
-
-    proj6 = Project(
-        group_id=g6.id,
-        title=prop6.title,
-        description=prop6.description,
-        objectives=prop6.objectives,
-        technologies=prop6.technologies,
-        shared_subject_group="Groupe G4 - IoT Smart Campus",
-        status=ProjectStatus.ACTIVE,
-        quitus_granted=False
-    )
-    db.add(proj6)
-    db.flush()
-
-    # Alerte R10 conservée dans l'historique pour démonstration
-    db.add(Alert(
-        type=AlertType.SAME_SUBJECT,
-        project_id=proj6.id,
-        professor_id=p_alami.id,
-        details="Thématique Smart Campus partagée avec Groupe G4 (similarité 62%). Différenciation validée : Big Data Analytics vs IoT Edge.",
-        status="resolved",
-        decided_by_id=p_alami.id
-    ))
-
-    # Tasks for Group 1 Kanban
-    db.add_all([
-        Task(project_id=proj1.id, title="Rédaction du Cahier des Charges Fonctionnel", status=TaskStatus.DONE, created_by_id=s_kawtar.id),
-        Task(project_id=proj1.id, title="Modélisation UML (Cas d'utilisation, Classes, Séquences)", status=TaskStatus.DONE, created_by_id=s_afaf.id),
-        Task(project_id=proj1.id, title="Implémentation du Moteur de Planification Zéro-Conflit", status=TaskStatus.DONE, created_by_id=s_afaf.id),
-        Task(project_id=proj1.id, title="Développement du Jumeau Numérique 3D Three.js", status=TaskStatus.DONE, created_by_id=s_imane.id),
-        Task(project_id=proj1.id, title="Finalisation du Mémoire et Répétition de la Soutenance", status=TaskStatus.IN_PROGRESS, created_by_id=s_kawtar.id),
-    ])
-
-    # Tasks for Group 6 Kanban (Pr. Alami - 60% avancement)
-    db.add_all([
-        Task(project_id=proj6.id, title="Cadrage Big Data & Architecture Pipeline Kafka", status=TaskStatus.DONE, created_by_id=s_lina.id),
-        Task(project_id=proj6.id, title="Collecte & Nettoyage du Dataset de fréquentation", status=TaskStatus.DONE, created_by_id=s_mehdi.id),
-        Task(project_id=proj6.id, title="Modèle de prédiction Prophet / LSTM", status=TaskStatus.DONE, created_by_id=s_lina.id),
-        Task(project_id=proj6.id, title="Intégration API FastAPI & Graphiques Recharts", status=TaskStatus.IN_PROGRESS, created_by_id=s_mehdi.id),
-        Task(project_id=proj6.id, title="Rédaction du Mémoire Final & Tests de charge", status=TaskStatus.TODO, created_by_id=s_lina.id, proposed_by_student=True, is_approved=False),
-    ])
-
-    # Code Versions (pour G1 et G6)
-    cv1_g1 = CodeVersion(
-        project_id=proj1.id,
-        repo_url="https://github.com/smartpfe-team/smartpfe-core",
-        version_number="v2.1.0-rc1",
-        description="Intégration du solveur zéro-conflit R8/R9/R11 et export PDF ReportLab.",
-        uploaded_by_id=s_afaf.id,
-        created_at=datetime.now() - timedelta(days=10)
-    )
-    cv2_g1 = CodeVersion(
-        project_id=proj1.id,
-        repo_url="https://github.com/smartpfe-team/smartpfe-core",
-        version_number="v2.2.0-final",
-        description="Finalisation du Jumeau Numérique 3D Three.js et tests unitaires complets.",
-        uploaded_by_id=s_imane.id,
-        created_at=datetime.now() - timedelta(days=2)
-    )
-    cv1_g6 = CodeVersion(
-        project_id=proj6.id,
-        repo_url="https://github.com/g6-analytics/smartcampus-analytics",
-        version_number="v1.0.0-alpha",
-        description="Pipeline d'ingestion Kafka + schéma PostgreSQL initial.",
-        uploaded_by_id=s_lina.id,
-        created_at=datetime.now() - timedelta(days=14)
-    )
-    cv2_g6 = CodeVersion(
-        project_id=proj6.id,
-        repo_url="https://github.com/g6-analytics/smartcampus-analytics",
-        version_number="v1.2.0-beta",
-        description="Ajout du module de prédiction d'occupation des amphithéâtres (précision 91%).",
-        uploaded_by_id=s_mehdi.id,
-        created_at=datetime.now() - timedelta(days=1)
-    )
-    db.add_all([cv1_g1, cv2_g1, cv1_g6, cv2_g6])
-    db.flush()
-
-    # Messages d'encadrement entre étudiants et Pr. Mohamed Alami (liés aux versions)
-    db.add_all([
-        Message(
-            project_id=proj1.id, group_id=g1.id, sender_id=s_kawtar.id,
-            text="Bonjour Pr. Alami, nous venons de publier la version v2.2.0-final avec l'amphithéâtre 3D et le solveur sans conflit.",
-            related_version_id=cv2_g1.id,
-            created_at=datetime.now() - timedelta(days=2, hours=3)
+        SubjectProposal(
+            group_id=None, proposed_by_id=prof_sansgroupe.id, level="Licence", is_catalog=True,
+            title="Plateforme E-Santé de suivi post-opératoire",
+            description="Application web et mobile permettant aux patients de renseigner leurs constantes quotidiennes avec alertes médecins.",
+            technologies="React, FastAPI, PostgreSQL", status=ProposalStatus.PROPOSED
         ),
-        Message(
-            project_id=proj1.id, group_id=g1.id, sender_id=p_alami.id,
-            text="Excellent travail à toutes les trois ! J'ai testé la version v2.2.0 et validé votre mémoire final pour le Quitus.",
-            related_version_id=cv2_g1.id,
-            created_at=datetime.now() - timedelta(days=2, hours=1)
+        SubjectProposal(
+            group_id=None, proposed_by_id=prof_licence.id, level="Licence", is_catalog=True,
+            title="Gestion intelligente des stages en entreprise",
+            description="Portail de mise en relation étudiants-entreprises avec suivi des conventions et attestations PDF.",
+            technologies="TypeScript, Python, Docker", status=ProposalStatus.PROPOSED
         ),
-        Message(
-            project_id=proj6.id, group_id=g6.id, sender_id=s_lina.id,
-            text="Bonjour Professeur, voici la version v1.2.0-beta incluant les modèles de prédiction. Pouvez-vous consulter notre avancement ?",
-            related_version_id=cv2_g6.id,
-            created_at=datetime.now() - timedelta(days=1, hours=5)
+        SubjectProposal(
+            group_id=None, proposed_by_id=prof_master.id, level="Master", is_catalog=True,
+            title="Détection de fraude financière par Graph Neural Networks",
+            description="Modèle GNN explicable sur transactions bancaires temps réel pour réduire les faux positifs.",
+            technologies="PyTorch Geometric, Kafka, FastAPI", status=ProposalStatus.PROPOSED
         ),
-        Message(
-            project_id=proj6.id, group_id=g6.id, sender_id=p_alami.id,
-            text="Bien reçu Lina. Je vais passer en revue votre code v1.2.0-beta et le rapport intermédiaire aujourd'hui. Attention également à l'assiduité de Mehdi aux réunions.",
-            related_version_id=cv2_g6.id,
-            created_at=datetime.now() - timedelta(days=1, hours=2)
+        SubjectProposal(
+            group_id=None, proposed_by_id=prof_doctorat.id, level="Doctorat", is_catalog=True,
+            title="Optimisation multi-agents de réseaux énergétiques intelligents",
+            description="Recherche sur l'apprentissage par renforcement décentralisé appliqué aux micro-réseaux urbains.",
+            technologies="Multi-Agent RL, Python, Simulation", status=ProposalStatus.PROPOSED
+        ),
+        # Sujet en discussion pour etu.licence2 (Trinôme)
+        SubjectProposal(
+            group_id=grp_l2.id, proposed_by_id=etu_l2.id, level="Licence", is_catalog=False,
+            title="Assistant intelligent d'orientation universitaire",
+            description="Application web de recommandation de parcours et gestion des vœux étudiants.",
+            objectives="Automatiser l'aide au choix des filières et réduire les erreurs d'inscription.",
+            technologies="React, FastAPI, Scikit-Learn", status=ProposalStatus.IN_DISCUSSION
         ),
     ])
 
-    # Journal de bord hebdomadaire
-    db.add_all([
-        JournalEntry(project_id=proj1.id, student_id=s_kawtar.id, week_number=10, text="Finalisation des tests d'intégration et préparation de la soutenance."),
-        JournalEntry(project_id=proj6.id, student_id=s_lina.id, week_number=6, text="Entraînement du modèle prédictif et déploiement de la v1.2.0-beta sur le dépôt Git."),
-    ])
-
-    # Deliverables for Group 6
-    db.add_all([
-        Deliverable(
-            project_id=proj6.id,
-            milestone=MilestoneType.CADRAGE,
-            version_number=1,
-            file_name="CDCF_SmartCampus_Analytics.pdf",
-            file_path="uploads/deliverables/CDCF_SmartCampus_Analytics.pdf",
-            file_size=89000,
-            review_status=ReviewStatus.APPROVED,
-            score=16.0,
-            review_notes="Bon cadrage avec différenciation claire par rapport à G4.",
-            uploaded_by_id=s_lina.id
-        ),
-        Deliverable(
-            project_id=proj6.id,
-            milestone=MilestoneType.INTERMEDIAIRE,
-            version_number=1,
-            file_name="Rapport_Intermediaire_G6_v1.pdf",
-            file_path="uploads/deliverables/Rapport_Intermediaire_G6_v1.pdf",
-            file_size=154000,
-            review_status=ReviewStatus.PENDING,
-            uploaded_by_id=s_mehdi.id
-        ),
-    ])
-
-    # Deliverables for Group 1
-    db.add_all([
-        Deliverable(
-            project_id=proj1.id,
-            milestone=MilestoneType.CADRAGE,
-            version_number=1,
-            file_name="CDCF_SmartPFE_v1.0.pdf",
-            file_path="uploads/deliverables/CDCF_SmartPFE_v1.0.pdf",
-            file_size=102400,
-            review_status=ReviewStatus.APPROVED,
-            score=17.5,
-            review_notes="Cahier des charges exceptionnellement complet et rigoureux.",
-            uploaded_by_id=s_kawtar.id
-        ),
-        Deliverable(
-            project_id=proj1.id,
-            milestone=MilestoneType.INTERMEDIAIRE,
-            version_number=1,
-            file_name="Rapport_Intermediaire_SmartPFE.pdf",
-            file_path="uploads/deliverables/Rapport_Intermediaire_SmartPFE.pdf",
-            file_size=245000,
-            review_status=ReviewStatus.APPROVED,
-            score=18.0,
-            review_notes="Avancement technique remarquable, architecture microservices validée.",
-            uploaded_by_id=s_afaf.id
-        ),
-        Deliverable(
-            project_id=proj1.id,
-            milestone=MilestoneType.FINAL,
-            version_number=1,
-            file_name="Memoire_Final_SmartPFE_v2.2.pdf",
-            file_path="uploads/deliverables/Memoire_Final_SmartPFE_v2.2.pdf",
-            file_size=420000,
-            review_status=ReviewStatus.APPROVED,
-            score=18.5,
-            review_notes="Mémoire d'excellence. Quitus de soutenance accordé avec les félicitations de l'encadrant.",
-            uploaded_by_id=s_kawtar.id
-        )
-    ])
-
-    # Deliverables for Group 3 (Pr. Bennani)
-    db.add(Deliverable(
-        project_id=proj3.id,
-        milestone=MilestoneType.FINAL,
-        version_number=1,
-        file_name="Memoire_Final_Retinopathie_AI.pdf",
-        file_path="uploads/deliverables/Memoire_Final_Retinopathie_AI.pdf",
-        file_size=380000,
-        review_status=ReviewStatus.APPROVED,
-        score=16.5,
-        review_notes="Modèles bien entraînés, validation clinique satisfaisante.",
-        uploaded_by_id=s_hamza.id
-    ))
-
-    # 7. Scheduled Defense for Group 1
-    defense1 = DefenseSession(
-        project_id=proj1.id,
-        room_id=r_amphi.id,
-        date="2026-06-25",
-        start_time="10:00",
-        end_time="11:15",
-        status=DefenseStatus.SCHEDULED,
-        pv_generated=False
+    # 8. Projets actifs / soutenus
+    proj_l3 = Project(
+        group_id=grp_l3.id, level="Licence",
+        title="Jumeau numérique 3D pour la maintenance prédictive",
+        description="Modélisation 3D temps réel des capteurs industriels et détection d'anomalies.",
+        objectives="Tableaux de bord 3D Three.js + pipeline IoT.", technologies="React, Three.js, FastAPI, Python",
+        status=ProjectStatus.ACTIVE, quitus_granted=True, quitus_granted_at=datetime.utcnow(), quitus_granted_by_id=prof_multi.id
     )
-    db.add(defense1)
+    proj_m2 = Project(
+        group_id=grp_m2.id, level="Master",
+        title="Détection automatique du plagiat académique par LLM",
+        description="Analyse sémantique multilingue des mémoires PFE basée sur des embeddings vectoriels.",
+        objectives="Indexation vectorielle et score de similarité explicable.", technologies="Python, Transformers, FastAPI, React",
+        status=ProjectStatus.ACTIVE, quitus_granted=True, quitus_granted_at=datetime.utcnow(), quitus_granted_by_id=prof_master.id
+    )
+    proj_m3 = Project(
+        group_id=grp_m3.id, level="Master",
+        title="Architecture Zero-Trust pour environnements Kubernetes",
+        description="Sécurisation inter-services par mTLS et politiques OPA dynamiques.",
+        objectives="Zero confiance implicite sur cluster multi-tenant.", technologies="Kubernetes, Istio, OPA, Go",
+        status=ProjectStatus.COMPLETED, quitus_granted=True, quitus_granted_at=datetime.utcnow() - timedelta(days=20), quitus_granted_by_id=prof_multi.id
+    )
+    proj_d2 = Project(
+        group_id=grp_d2.id, level="Doctorat",
+        title="Systèmes multi-agents distribués pour la résilience des Smart Grids",
+        description="Thèse sur la convergence distribuée sous contraintes de latence réseau.",
+        objectives="Preuves formelles de convergence et benchmark expérimental.", technologies="Python, Ray, PyTorch",
+        status=ProjectStatus.ACTIVE, quitus_granted=False
+    )
+    proj_d3 = Project(
+        group_id=grp_d3.id, level="Doctorat",
+        title="Protocoles de routage quantique résistants aux interférences",
+        description="Thèse de doctorat validant des protocoles d'intrication longue distance.",
+        objectives="Réduction de 35% de la perte de fidélité sur simulateur.", technologies="Qiskit, Python, C++",
+        status=ProjectStatus.COMPLETED, quitus_granted=True, quitus_granted_at=datetime.utcnow() - timedelta(days=30), quitus_granted_by_id=prof_multi.id
+    )
+    db.add_all([proj_l3, proj_m2, proj_m3, proj_d2, proj_d3])
     db.flush()
 
-    # Tripartite Jury for Defense 1 (R11: 3 distinct professors)
+    # Tâches, livrables, versions de code, messages
     db.add_all([
-        JuryMember(defense_id=defense1.id, professor_id=p_bennani.id, role=JuryRole.PRESIDENT),
-        JuryMember(defense_id=defense1.id, professor_id=p_drissi.id, role=JuryRole.RAPPORTEUR),
-        JuryMember(defense_id=defense1.id, professor_id=p_alami.id, role=JuryRole.SUPERVISOR),
+        Task(project_id=proj_l3.id, title="Intégrer scène Three.js & capteurs", status=TaskStatus.DONE, created_by_id=etu_l3.id),
+        Task(project_id=proj_l3.id, title="Finaliser l'API WebSocket temps réel", status=TaskStatus.IN_PROGRESS, created_by_id=etu_l3.id),
+        Task(project_id=proj_m2.id, title="Benchmark des modèles d'embeddings FR/EN", status=TaskStatus.DONE, created_by_id=etu_m2.id),
+        Task(project_id=proj_m2.id, title="Rédaction du mémoire final Master", status=TaskStatus.IN_PROGRESS, created_by_id=etu_m2.id),
+        Task(project_id=proj_d2.id, title="Soumission article IEEE SmartGrid", status=TaskStatus.IN_PROGRESS, created_by_id=etu_d2.id),
+    ])
+    db.add_all([
+        Deliverable(project_id=proj_l3.id, milestone=MilestoneType.CADRAGE, version_number=1, file_path=deliverable_pdf, file_name="cadrage_l3.pdf", file_size=240000, review_status=ReviewStatus.APPROVED, uploaded_by_id=etu_l3.id),
+        Deliverable(project_id=proj_m2.id, milestone=MilestoneType.FINAL, version_number=1, file_path=deliverable_pdf, file_name="memoire_master_othmane.pdf", file_size=1200000, review_status=ReviewStatus.APPROVED, uploaded_by_id=etu_m2.id),
+        Deliverable(project_id=proj_d2.id, milestone=MilestoneType.INTERMEDIAIRE, version_number=1, file_path=deliverable_pdf, file_name="rapport_avancement_these_d2.pdf", file_size=850000, review_status=ReviewStatus.PENDING, uploaded_by_id=etu_d2.id),
+    ])
+    db.add_all([
+        CodeVersion(project_id=proj_l3.id, repo_url="https://github.com/smartpfe/twin-3d-l3", version_number="v1.2.0", description="Module 3D stable avec capteurs simulés.", uploaded_by_id=etu_l3.id),
+        CodeVersion(project_id=proj_m2.id, repo_url="https://github.com/smartpfe/llm-plagiarism-m2", version_number="v2.0.0", description="Pipeline complet d'analyse sémantique.", uploaded_by_id=etu_m2.id),
+    ])
+    db.add_all([
+        Message(group_id=grp_l2.id, sender_id=etu_l2.id, text="Bonjour Pr. Alami, nous avons déposé notre proposition pour l'assistant d'orientation."),
+        Message(group_id=grp_l2.id, sender_id=prof_licence.id, text="Bien reçu le trinôme ! Précisez les jeux de données utilisés et je valide le sujet."),
+        Message(project_id=proj_l3.id, group_id=grp_l3.id, sender_id=prof_multi.id, text="Excellent avancement sur la partie 3D, le Quitus est accordé."),
     ])
 
-    # 8. Sample Attendance Records for Students
-    base_date = datetime.now() - timedelta(days=60)
-    for i in range(8):
-        sess_date = base_date + timedelta(days=i*7)
-        db.add(Attendance(student_id=s_kawtar.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        db.add(Attendance(student_id=s_afaf.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        db.add(Attendance(student_id=s_imane.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        # Group 2 sample attendances
-        db.add(Attendance(student_id=s_yassine.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT if i != 2 else AttendanceStatus.JUSTIFIED))
-        db.add(Attendance(student_id=s_salma.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        # Group 3 sample attendances
-        db.add(Attendance(student_id=s_hamza.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        db.add(Attendance(student_id=s_salma_m.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        # Group 6 sample attendances (pour tester alerte absentéisme >= 3 et justificatif en attente)
-        if i == 3:
-            db.add(Attendance(
-                student_id=s_lina.id,
-                course_name="Encadrement PFE — Revue Sprint",
-                session_date=sess_date,
-                status=AttendanceStatus.ABSENT,
-                justification_reason="Certificat médical fourni suite à une grippe.",
-                justification_status="pending",
-                submitted_at=datetime.now() - timedelta(days=1)
-            ))
-        else:
-            db.add(Attendance(student_id=s_lina.id, course_name="Encadrement PFE", session_date=sess_date, status=AttendanceStatus.PRESENT))
-        db.add(Attendance(
-            student_id=s_mehdi.id,
-            course_name="Encadrement PFE",
-            session_date=sess_date,
-            status=AttendanceStatus.ABSENT if i in [2, 4, 6] else AttendanceStatus.PRESENT
+    # 9. Journal de bord hebdomadaire (WeeklyLog) — semaines 1..4 + semaine manquante pour démonstration
+    for wk in [1, 2, 3]:
+        db.add(WeeklyLog(
+            project_id=proj_l3.id, student_id=etu_l3.id, week_number=wk,
+            log_date=(datetime.utcnow() - timedelta(weeks=4 - wk)).strftime("%Y-%m-%d"),
+            done_content=f"Semaine {wk} : Mise en place de l'architecture et des premiers composants Three.js.",
+            difficulties="Calibration des caméras WebGL sur petit écran." if wk == 2 else "Aucune difficulté majeure.",
+            next_steps=f"Préparer les tests d'intégration de la semaine {wk + 1}.",
+            supervisor_comment="Très bon rythme, continuez ainsi." if wk <= 2 else None,
+            commented_at=datetime.utcnow() if wk <= 2 else None,
+            is_locked=(wk == 1),
         ))
+    # Laisser la semaine 4 manquante pour montrer la détection encadrant, et semaine 5 remplie pour Master 2
+    db.add(WeeklyLog(
+        project_id=proj_m2.id, student_id=etu_m2.id, week_number=1,
+        log_date=(datetime.utcnow() - timedelta(weeks=2)).strftime("%Y-%m-%d"),
+        done_content="État de l'art sur les modèles d'embeddings multilingues.",
+        difficulties="Temps d'inférence sur gros corpus.",
+        next_steps="Quantification ONNX pour accélérer la comparaison.",
+        supervisor_comment="Pertinent, testez BGE-M3 la semaine prochaine.",
+        commented_at=datetime.utcnow(),
+        is_locked=True,
+    ))
+    db.add(WeeklyLog(
+        project_id=proj_d2.id, student_id=etu_d2.id, week_number=1,
+        log_date=(datetime.utcnow() - timedelta(weeks=1)).strftime("%Y-%m-%d"),
+        done_content="Formalisation mathématique du théorème de convergence du chapitre 2.",
+        difficulties="Preuve du cas asynchrone avec perte de paquets.",
+        next_steps="Rédaction de la section expériences IEEE.",
+        is_locked=False,
+    ))
+
+    # 10. Séances d'encadrement PFE (Présent, Absent, En retard, Justificatif déposé sans accept/refus)
+    db.add_all([
+        Attendance(student_id=etu_l3.id, course_name="Réunion d'encadrement PFE — Semaine 1", session_date=datetime.utcnow() - timedelta(days=21), week_number=1, status=AttendanceStatus.PRESENT),
+        Attendance(student_id=etu_l3.id, course_name="Réunion d'encadrement PFE — Semaine 2", session_date=datetime.utcnow() - timedelta(days=14), week_number=2, status=AttendanceStatus.JUSTIFIED, justification_file=justif_pdf, justification_reason="Consultation médicale urgente (certificat joint).", justification_status="attached", submitted_at=datetime.utcnow() - timedelta(days=13)),
+        Attendance(student_id=etu_l3.id, course_name="Réunion d'encadrement PFE — Semaine 3", session_date=datetime.utcnow() - timedelta(days=7), week_number=3, status=AttendanceStatus.LATE),
+        Attendance(student_id=etu_l3.id, course_name="Réunion d'encadrement PFE — Semaine 4", session_date=datetime.utcnow() - timedelta(days=2), week_number=4, status=AttendanceStatus.ABSENT),
+        Attendance(student_id=etu_m3.id, course_name="Suivi Master — Architecture Zero-Trust", session_date=datetime.utcnow() - timedelta(days=40), week_number=1, status=AttendanceStatus.PRESENT),
+        Attendance(student_id=etu_d3.id, course_name="Séminaire Doctoral — Avancement S2", session_date=datetime.utcnow() - timedelta(days=45), week_number=1, status=AttendanceStatus.PRESENT),
+    ])
+
+    # 11. Soutenances & Demandes de Salles (avec créneau réservé 09h-11h Salle B pour test conflit)
+    # A) Soutenances publiées (etu.master3 & etu.doctorat3) + prof.multi avec 2 soutenances le même jour
+    def_m3 = DefenseSession(
+        project_id=proj_m3.id, room_id=salle_a.id,
+        date="2026-06-22", start_time="09:00", end_time="10:00", duration_minutes=60,
+        status=DefenseStatus.COMPLETED,
+        notes_presentation=17.5, notes_work=18.0, notes_report=17.0,
+        final_grade=17.58, mention="Très Bien",
+        supervisor_comments="Maîtrise remarquable des concepts Zero-Trust et implémentation Kubernetes propre.",
+        jury_comments="Félicitations du jury à l'unanimité. Présentation très claire et rigoureuse.",
+        grades_published=True, published_at=datetime.utcnow() - timedelta(days=5), pv_generated=True,
+    )
+    def_d3 = DefenseSession(
+        project_id=proj_d3.id, room_id=salle_a.id,
+        date="2026-06-22", start_time="14:00", end_time="15:30", duration_minutes=90,
+        status=DefenseStatus.COMPLETED,
+        notes_presentation=18.5, notes_work=19.0, notes_report=18.0,
+        final_grade=18.58, mention="Très Bien",
+        supervisor_comments="Contribution scientifique solide publiée en conférence et revue.",
+        jury_comments="Thèse de très haut niveau. Le jury décerne la mention Très Honorable.",
+        grades_published=True, published_at=datetime.utcnow() - timedelta(days=2), pv_generated=True,
+    )
+    # B) Soutenance planifiée à venir pour etu.master2 (aujourd'hui pour démo Salle 3D + PV pas encore publié)
+    today_str = datetime.utcnow().strftime("%Y-%m-%d")
+    def_m2 = DefenseSession(
+        project_id=proj_m2.id, room_id=salle_a.id,
+        date=today_str, start_time="10:30", end_time="11:30", duration_minutes=60,
+        status=DefenseStatus.SCHEDULED,
+    )
+    # C) Et la soutenance de etu.licence3 est laissée NON PLANIFIÉE (quitus_granted=True) afin que l'Admin puisse tester le solveur Auto-Schedule !
+    db.add_all([def_m3, def_d3, def_m2])
+    db.flush()
+
+    db.add_all([
+        JuryMember(defense_id=def_m3.id, professor_id=prof_jury.id, role=JuryRole.PRESIDENT),
+        JuryMember(defense_id=def_m3.id, professor_id=prof_master.id, role=JuryRole.RAPPORTEUR),
+        JuryMember(defense_id=def_m3.id, professor_id=prof_multi.id, role=JuryRole.SUPERVISOR),
+        JuryMember(defense_id=def_d3.id, professor_id=prof_doctorat.id, role=JuryRole.PRESIDENT),
+        JuryMember(defense_id=def_d3.id, professor_id=prof_jury.id, role=JuryRole.RAPPORTEUR),
+        JuryMember(defense_id=def_d3.id, professor_id=prof_multi.id, role=JuryRole.SUPERVISOR),
+        JuryMember(defense_id=def_m2.id, professor_id=prof_jury.id, role=JuryRole.PRESIDENT),
+        JuryMember(defense_id=def_m2.id, professor_id=prof_multi.id, role=JuryRole.RAPPORTEUR),
+        JuryMember(defense_id=def_m2.id, professor_id=prof_master.id, role=JuryRole.SUPERVISOR),
+    ])
+    db.flush()
+
+    # Générer les PDFs PV & Convocations réels pour les soutenances existantes
+    def_m3.pv_path = generate_pv_pdf(def_m3, f"pv_defense_{def_m3.id}.pdf")
+    def_d3.pv_path = generate_pv_pdf(def_d3, f"pv_defense_{def_d3.id}.pdf")
+    generate_convocation_pdf(def_m2, f"convocation_defense_{def_m2.id}.pdf")
+
+    # Réservation de salle déjà prise par Prof A sur Salle B le 2026-06-25 de 09:00 à 11:00
+    # Ainsi Prof B voit ce créneau grisé, tandis que 11:00-13:00 ou 14:00-16:00 reste libre !
+    db.add(RoomRequest(
+        project_id=proj_l3.id,
+        requested_by_id=prof_licence.id,
+        preferred_room_id=salle_b.id,
+        date="2026-06-25",
+        start_time="09:00",
+        duration_minutes=120,
+        min_capacity=20,
+        needs_projector=True,
+        comments="Réservation Salle B (09h-11h) par Pr. Mohamed Alami.",
+        status=RequestStatus.APPROVED,
+        decided_by_id=admin.id,
+    ))
+
+    # 12. Alertes système (dont cas multi-niveaux de prof.multi)
+    db.add_all([
+        Alert(
+            type=AlertType.JURY_OVERLOAD,
+            professor_id=prof_multi.id,
+            details="Pr. Youssef Mansouri participe à 2 soutenances le même jour (2026-06-22).",
+            status="pending"
+        ),
+        Alert(
+            type=AlertType.SAME_SUBJECT,
+            project_id=proj_m2.id,
+            professor_id=prof_multi.id,
+            details="Similarité détectée (62%) entre deux sujets Master / Licence sur l'analyse NLP.",
+            status="pending"
+        ),
+    ])
+
+    db.add_all([
+        Notification(user_id=etu_m3.id, type="success", title="Votre note de PFE est disponible", message="Note finale : 17.58/20 (Très Bien). PV officiel disponible."),
+        Notification(user_id=etu_d3.id, type="success", title="Votre note de PFE est disponible", message="Note finale : 18.58/20 (Très Bien). PV officiel disponible."),
+        Notification(user_id=etu_l1.id, type="info", title="Bienvenue sur SmartPFE (Licence)", message="Consultez le catalogue des sujets Licence et suivez les étapes pour former votre groupe."),
+    ])
 
     db.commit()
+    print("Seed complet terminé : 17 comptes de démonstration créés avec mot de passe Test@2026.")
     db.close()
-    print("Database seeding completed successfully. 6 groups (2 for Pr. Alami), 5 professors, zero conflicts.")
+
 
 if __name__ == "__main__":
     force = "--reseed" in sys.argv
